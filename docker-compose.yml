@@ -13,24 +13,35 @@ services:
       - --plugin-dir=/var/lib/influxdb3/plugins
       - --without-auth # local dev only
     volumes:
-      - ./influxdb3/core/data:/var/lib/influxdb3/data
-      - ./influxdb3/core/plugins:/var/lib/influxdb3/plugins
+      - ${DATA_DIR:-./influxdb3}/core/data:/var/lib/influxdb3/data   # on the VM DATA_DIR=/mnt/data (the persistent disk)
+      - ${DATA_DIR:-./influxdb3}/core/plugins:/var/lib/influxdb3/plugins
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    restart: unless-stopped
+    depends_on: [sensor-db]
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"   # dev: read-only dashboard without login
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
 
   backend:
     build: ./web/backend
     ports:
       - "${BACKEND_PORT:-8000}:8000"
+    depends_on: [mqtt-broker]
     environment:
       SERVER_LISTEN: ":8000"
-      SERVER_DATABASE_URL: ${SERVER_DATABASE_URL:?set SERVER_DATABASE_URL in .env}
       SERVER_LOG_LEVEL: ${SERVER_LOG_LEVEL:-info}
       SERVER_ENVIRONMENT: ${SERVER_ENVIRONMENT:-dev}
-      SERVER_JWT_SECRET: ${SERVER_JWT_SECRET:-}
-      SERVER_ACCESS_TTL: ${SERVER_ACCESS_TTL:-15m}
-      SERVER_REFRESH_TTL: ${SERVER_REFRESH_TTL:-168h}
-      NAVY_AGENT_URL: ${NAVY_AGENT_URL:-}
-      NAVY_AGENT_MODEL: ${NAVY_AGENT_MODEL:-}
-      NAVY_AGENT_API_KEY: ${NAVY_AGENT_API_KEY:-}
+      SERVER_MQTT_URL: tcp://mqtt-broker:1883
+      SERVER_TARGET_TOPIC: ${TRACKER_MQTT_TOPIC:-gimbal/target}
+      SERVER_CAMERA_URL: ${SERVER_CAMERA_URL:-}
 
   # opt-in: docker compose --profile tracker up --build
   tracker:
