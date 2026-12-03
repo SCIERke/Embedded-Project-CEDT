@@ -9,6 +9,9 @@
 #define SERIAL_BAUDRATE 115200
 #define WIRE_CLOCK 400000
 #define TARGET_TOPIC "gimbal/target"
+#define NODE_ID "n1"
+#define DATA_TOPIC "nodes/" NODE_ID "/data"   // gateway subscribes nodes/+/data
+#define PUBLISH_MS 200
 
 // ---- Tuning knobs ----
 // PCA9685 channel per axis, mechanical direction (+1/-1), servo trim (deg, level = 90 + trim)
@@ -130,5 +133,14 @@ void loop() {
   if (millis() - lastPrint > 50) {
     lastPrint = millis();
     Serial.printf("roll %7.2f  pitch %7.2f  yaw %7.2f\n", angles.roll, angles.pitch, angles.yaw);
+  }
+
+  static uint32_t lastPub = 0, seq = 0;   // seq lets the gateway/dashboard see dropped messages
+  if (millis() - lastPub > PUBLISH_MS) {
+    lastPub = millis();
+    char b[128];
+    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f}",
+             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw);
+    mqttPublish(DATA_TOPIC, b);
   }
 }

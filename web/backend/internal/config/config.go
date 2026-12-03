@@ -1,35 +1,23 @@
 package config
 
 import (
-	"fmt"
 	"log/slog"
-	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
 )
 
-
 type Config struct {
-	Listen      string `env:"SERVER_LISTEN" envDefault:":8000"`
-	DatabaseURL string `env:"SERVER_DATABASE_URL,notEmpty"`
+	Listen            string     `env:"SERVER_LISTEN" envDefault:":8000"`
+	LogLevel          slog.Level `env:"SERVER_LOG_LEVEL" envDefault:"info"`
+	ServerEnvironment string     `env:"SERVER_ENVIRONMENT" envDefault:"dev"`
 
-	LogLevel          slog.Level    `env:"SERVER_LOG_LEVEL" envDefault:"info"`
-	ServerEnvironment string        `env:"SERVER_ENVIRONMENT" envDefault:"dev"`
-
-	JWTSecret  string        `env:"SERVER_JWT_SECRET"`
-	AccessTTL  time.Duration `env:"SERVER_ACCESS_TTL" envDefault:"15m"`
-	RefreshTTL time.Duration `env:"SERVER_REFRESH_TTL" envDefault:"168h"`
-
-	AgentURL    string `env:"AGENT_URL"`
-	AgentModel  string `env:"AGENT_MODEL"`
-	AgentAPIKey string `env:"AGENT_API_KEY"`
+	MQTTURL     string `env:"SERVER_MQTT_URL" envDefault:"tcp://localhost:1883"`
+	TargetTopic string `env:"SERVER_TARGET_TOPIC" envDefault:"gimbal/target"` // the gimbal's cmd topic
+	CameraURL   string `env:"SERVER_CAMERA_URL"`                              // e.g. http://<esp32-cam-ip>:81 (serves /capture)
 }
 
-func Load() (Config , error){
-	if err := godotenv.Load(); err != nil {
-		return Config{}, fmt.Errorf("load .env: %w", err)
-	}
-
+func Load() (Config, error) {
+	_ = godotenv.Load() // optional: in Docker the env comes from compose
 	return env.ParseAs[Config]()
 }

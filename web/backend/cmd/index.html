@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chicken gimbal</title>
+<style>
+  body { font: 16px system-ui; margin: 0; padding: 16px; max-width: 720px; margin-inline: auto; }
+  img { width: 100%; display: block; cursor: crosshair; background: #222; min-height: 240px; }
+  #msg { min-height: 1.5em; }
+</style>
+<h1>Click to track</h1>
+<img id="snap" alt="camera snapshot">
+<p id="msg">Click a person in the picture.</p>
+<button onclick="refresh()">Refresh snapshot</button>
+<script>
+  const snap = document.getElementById("snap"), msg = document.getElementById("msg");
+  const refresh = () => { snap.src = "/snapshot?t=" + Date.now(); };
+  snap.onerror = () => { msg.textContent = "No snapshot (camera offline?)"; };
+  snap.onclick = async (e) => {
+    const r = snap.getBoundingClientRect();
+    const res = await fetch("/click", {
+      method: "POST",
+      body: JSON.stringify({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }),
+    });
+    msg.textContent = res.ok ? "Target sent." : "Failed: " + (await res.text());
+  };
+  refresh();
+</script>

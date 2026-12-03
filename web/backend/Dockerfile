@@ -3,7 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /web/backend ./cmd/web/backend/cmd
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /web/backend ./cmd
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /web/backend /web/backend

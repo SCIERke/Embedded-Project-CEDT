@@ -61,11 +61,22 @@ flowchart LR
 
 ## Development
 
-For developement mode, we use local-influxDB container which can started by running this command:
+For development mode, one command starts the local cloud stack (InfluxDB, Mosquitto, Grafana, Go backend):
 
 ```bash
-
+cp .env.example .env   # fill WIFI_*, MQTT_HOST (your laptop's LAN IP), SERVER_CAMERA_URL
+make dev
+make gateway PORT=/dev/cu.usbserial-xxx   # also: make gimbal
 ```
+For macOS test local
+```
+make gimbal BOARD=esp32:esp32:d1_uno32 PORT=/dev/cu.usbserial-1130
+```
+
+
+- Grafana dashboard: <http://localhost:3000> (dashboard "Gimbal")
+- Click-to-track page: <http://localhost:8000> (snapshot from the camera node, click sends `{"ex","ey"}` to `gimbal/target`)
+- Data flow: gimbal publishes `nodes/n1/data` → gateway (`nodes/+/data`) → InfluxDB `gimbal` db → Grafana
 
 ## (Production) Intialize Cloud Instance (Google Cloud) for Cloud Storage
 
