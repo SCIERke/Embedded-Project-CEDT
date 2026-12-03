@@ -35,7 +35,7 @@ export const CameraView: React.FC<Props> = ({
     };
 
     const pollSnapshot = async () => {
-      let nextDelay = 350;
+      let nextDelay = 150; // under the tracker's 200 ms frame period (5 FPS)
       try {
         const res = await fetch(snapshotEndpoint, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
         if (!res.ok) {
