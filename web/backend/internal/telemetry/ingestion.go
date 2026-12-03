@@ -36,6 +36,8 @@ type SensorPayload struct {
 	Orientation *OrientationData       `json:"orientation,omitempty"`
 	RawSensors  map[string]interface{} `json:"sensors,omitempty"`
 
+	Run *int `json:"run,omitempty"` // 0 = the gimbal reports it is stopped
+
 	// Direct flat fields supported for easy ESP32 JSON serialization
 	Roll   *float64 `json:"roll,omitempty"`
 	Pitch  *float64 `json:"pitch,omitempty"`

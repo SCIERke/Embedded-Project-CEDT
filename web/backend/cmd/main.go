@@ -61,25 +61,21 @@ func main() {
 
 	mux.HandleFunc("GET /api/v1/telemetry/stream", streamHandler(data))
 	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(cfg.CameraURL))
-	mux.HandleFunc("POST /api/v1/control/target", targetHandler(func(msg string) bool {
+	publish := func(topic string, retained bool, msg string) bool {
 		if !mq.IsConnectionOpen() {
 			return false
 		}
-		mq.Publish(cfg.TargetTopic, 0, false, msg)
+		mq.Publish(topic, 1, retained, msg)
 		return true
+	}
+	mux.HandleFunc("POST /api/v1/control/target", targetHandler(func(msg string) bool {
+		return publish(cfg.TargetTopic, false, msg)
 	}))
+	mux.HandleFunc("POST /api/v1/control/stop", runHandler(publish, false))
+	mux.HandleFunc("POST /api/v1/control/start", runHandler(publish, true))
+	mux.HandleFunc("POST /api/v1/control/pid", pidHandler(publish))
 
-	// Stubs for frontend controls: they reply OK but nothing reaches the gimbal yet
-	mux.HandleFunc("/api/v1/control/pid", func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("received PID update from frontend")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"pid_updated"}`))
-	})
-	mux.HandleFunc("/api/v1/control/reset", func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("received zero reset from frontend")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"zeroed"}`))
-	})
+	mux.HandleFunc("POST /api/v1/control/reset", resetHandler(publish))
 
 	server := &http.Server{
 		Addr:    cfg.Listen,
