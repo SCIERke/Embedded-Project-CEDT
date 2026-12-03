@@ -55,13 +55,7 @@ export function useTelemetryStream() {
   useEffect(() => {
     let active = true;
 
-    fetch('/api/v1/telemetry/latest')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((pt) => {
-        if (active && pt) ingestMessage(pt as RawTelemetry);
-      })
-      .catch(() => {});
-
+    // Stream only, no seeding from /latest: that reply carries no age, so a long-dead node would show as online.
     const es = new EventSource('/api/v1/telemetry/stream');
 
     es.onopen = () => {

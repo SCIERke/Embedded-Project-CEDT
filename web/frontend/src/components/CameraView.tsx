@@ -25,13 +25,22 @@ export const CameraView: React.FC<Props> = ({
     let timerId: number | undefined;
     let currentObjectUrl: string | null = null;
 
+    // Never leave an old frame on screen: a click on it would aim using a stale picture.
+    const dropImage = (reason: string) => {
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = null;
+      setSnapshotUrl(null);
+      setClickCoord(null);
+      setCameraError(reason);
+    };
+
     const pollSnapshot = async () => {
       let nextDelay = 350;
       try {
-        const res = await fetch(snapshotEndpoint, { cache: 'no-store' });
+        const res = await fetch(snapshotEndpoint, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
         if (!res.ok) {
           const msg = (await res.text()).trim() || `HTTP ${res.status}`;
-          if (active) setCameraError(msg);
+          if (active) dropImage(msg);
           nextDelay = 2000;
         } else {
           const blob = await res.blob();
@@ -46,7 +55,7 @@ export const CameraView: React.FC<Props> = ({
           }
         }
       } catch {
-        if (active) setCameraError('Camera unreachable');
+        if (active) dropImage('Camera unreachable');
         nextDelay = 2000;
       }
 
@@ -116,20 +125,20 @@ export const CameraView: React.FC<Props> = ({
         </span>
       </div>
 
-      {/* Video Viewport (16:9 container; 4:3 image centered/letterboxed inside) */}
+      {/* Video Viewport: takes the image's own shape, so nothing is cropped or letterboxed */}
       <div
         onClick={handleClick}
-        className={`relative w-full aspect-video bg-slate-950 rounded-lg overflow-hidden border border-slate-800 flex items-center justify-center select-none shadow-inner ${
-          snapshotUrl ? 'cursor-crosshair' : 'cursor-not-allowed'
+        className={`relative w-full bg-slate-950 rounded-lg overflow-hidden border border-slate-800 select-none shadow-inner ${
+          snapshotUrl ? 'cursor-crosshair' : 'aspect-video flex items-center justify-center cursor-not-allowed'
         }`}
       >
         {snapshotUrl ? (
-          <div className="relative inline-flex items-center justify-center max-w-full max-h-full">
+          <div className="relative">
             <img
               ref={imgRef}
               src={snapshotUrl}
               alt="ESP32 Camera Snapshot"
-              className="max-w-full max-h-full w-auto h-auto block select-none"
+              className="w-full h-auto block select-none"
               draggable={false}
             />
 
