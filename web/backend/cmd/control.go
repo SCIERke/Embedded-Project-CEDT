@@ -2,10 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 )
 
-const runTopic = "gimbal/run"
+const (
+	runTopic = "gimbal/run"
+	cmdTopic = "gimbal/cmd"
+)
 
 // publishFunc sends an MQTT message; false means the broker is unreachable.
 type publishFunc func(topic string, retained bool, msg string) bool
@@ -32,19 +36,25 @@ func runHandler(pub publishFunc, run bool) http.HandlerFunc {
 }
 
 // pidHandler: the dashboard's Stop button posts all-zero gains, so that means stop.
+// The limits match the dashboard sliders and the gimbal firmware.
 func pidHandler(pub publishFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ KP, KI, KD *float64 }
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in) != nil || in.KP == nil || in.KI == nil || in.KD == nil {
-			http.Error(w, `want {"kp","ki","kd"}`, http.StatusBadRequest)
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in)
+		ok := func(v *float64, max float64) bool { return v != nil && *v >= 0 && *v <= max }
+		if err != nil || !ok(in.KP, 5) || !ok(in.KI, 0.5) || !ok(in.KD, 0.5) {
+			http.Error(w, `want {"kp":0..5,"ki":0..0.5,"kd":0..0.5}`, http.StatusBadRequest)
 			return
 		}
 		if *in.KP == 0 && *in.KI == 0 && *in.KD == 0 {
 			reply(w, setRun(pub, false))
 			return
 		}
-		// Stub: new gains don't reach the gimbal yet.
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"pid_updated"}`))
+		reply(w, pub(cmdTopic, false, fmt.Sprintf(`{"kp":%.3f,"ki":%.3f,"kd":%.3f}`, *in.KP, *in.KI, *in.KD)))
 	}
+}
+
+// resetHandler zeroes the gimbal's angles and targets (the dashboard's "Zero Calibrate").
+func resetHandler(pub publishFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { reply(w, pub(cmdTopic, false, `{"reset":1}`)) }
 }

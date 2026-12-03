@@ -75,12 +75,7 @@ func main() {
 	mux.HandleFunc("POST /api/v1/control/start", runHandler(publish, true))
 	mux.HandleFunc("POST /api/v1/control/pid", pidHandler(publish))
 
-	// Stub for the frontend: replies OK but nothing reaches the gimbal yet
-	mux.HandleFunc("/api/v1/control/reset", func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("received zero reset from frontend")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"zeroed"}`))
-	})
+	mux.HandleFunc("POST /api/v1/control/reset", resetHandler(publish))
 
 	server := &http.Server{
 		Addr:    cfg.Listen,

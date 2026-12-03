@@ -7,5 +7,5 @@ inline bool jsonNum(const char *s, const char *key, float &out) {
   const char *p = strstr(s, key);
   if (!p || !(p = strchr(p, ':'))) return false;
   out = atof(p + 1);
-  return true;
+  return isfinite(out);   // "nan"/"inf" must never reach a servo
 }
