@@ -1,18 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CameraOff, Crosshair } from 'lucide-react';
+import { mjpegSplitter } from '../services/mjpeg';
+
+const STALE_MS = 3000; // same limit as the backend: older than this is not live
 
 interface Props {
   onTargetClick: (ex: number, ey: number) => void;
   snapshotEndpoint?: string;
+  streamEndpoint?: string;
 }
 
 export const CameraView: React.FC<Props> = ({
   onTargetClick,
   snapshotEndpoint = '/api/v1/camera/snapshot',
+  streamEndpoint = '/api/v1/camera/stream',
 }) => {
   const imgRef = useRef<HTMLImageElement>(null);
   const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [isVideo, setIsVideo] = useState(false);
   const [clickCoord, setClickCoord] = useState<{
     xPct: number;
     yPct: number;
@@ -23,10 +29,21 @@ export const CameraView: React.FC<Props> = ({
   useEffect(() => {
     let active = true;
     let timerId: number | undefined;
+    let streamRequest: AbortController | undefined;
     let currentObjectUrl: string | null = null;
+
+    const showImage = (blob: Blob, video: boolean) => {
+      if (!active) return;
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = URL.createObjectURL(blob);
+      setSnapshotUrl(currentObjectUrl);
+      setIsVideo(video);
+      setCameraError(null);
+    };
 
     // Never leave an old frame on screen: a click on it would aim using a stale picture.
     const dropImage = (reason: string) => {
+      if (!active) return;
       if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
       currentObjectUrl = null;
       setSnapshotUrl(null);
@@ -34,44 +51,62 @@ export const CameraView: React.FC<Props> = ({
       setCameraError(reason);
     };
 
-    const pollSnapshot = async () => {
-      let nextDelay = 150; // under the tracker's 200 ms frame period (5 FPS)
+    // Plays the tracker's video until it ends. False if there is none to play.
+    // Read with fetch, not <img src>: a stalled <img> stays frozen without reporting anything.
+    const playStream = async () => {
+      const request = (streamRequest = new AbortController());
+      let watchdog = window.setTimeout(() => request.abort(), STALE_MS);
       try {
-        const res = await fetch(snapshotEndpoint, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-        if (!res.ok) {
-          const msg = (await res.text()).trim() || `HTTP ${res.status}`;
-          if (active) dropImage(msg);
-          nextDelay = 2000;
-        } else {
-          const blob = await res.blob();
-          const nextUrl = URL.createObjectURL(blob);
-          if (active) {
-            if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
-            currentObjectUrl = nextUrl;
-            setSnapshotUrl(nextUrl);
-            setCameraError(null);
-          } else {
-            URL.revokeObjectURL(nextUrl);
-          }
+        const res = await fetch(streamEndpoint, { cache: 'no-store', signal: request.signal });
+        if (!res.ok || !res.body) return false;
+        const feed = mjpegSplitter((jpg) => {
+          window.clearTimeout(watchdog);
+          watchdog = window.setTimeout(() => request.abort(), STALE_MS);
+          showImage(new Blob([jpg], { type: 'image/jpeg' }), true);
+        });
+        const reader = res.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) return true;
+          feed(value);
         }
-      } catch {
-        if (active) dropImage('Camera unreachable');
-        nextDelay = 2000;
-      }
-
-      if (active) {
-        timerId = window.setTimeout(pollSnapshot, nextDelay);
+      } finally {
+        window.clearTimeout(watchdog);
       }
     };
 
-    pollSnapshot();
+    // Without the tracker: one picture straight from the camera node. Returns the wait before the next.
+    const showSnapshot = async () => {
+      const res = await fetch(snapshotEndpoint, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+      if (!res.ok) {
+        dropImage((await res.text()).trim() || `HTTP ${res.status}`);
+        return 2000;
+      }
+      showImage(await res.blob(), false);
+      return 500;
+    };
+
+    const run = async () => {
+      let nextDelay = 500;
+      try {
+        if (await playStream()) dropImage('Tracker video stopped');
+        else nextDelay = await showSnapshot();
+      } catch {
+        dropImage('Camera unreachable');
+        nextDelay = 2000;
+      }
+      if (active) timerId = window.setTimeout(run, nextDelay);
+    };
+
+    run();
 
     return () => {
       active = false;
+      streamRequest?.abort();
       if (timerId !== undefined) window.clearTimeout(timerId);
       if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
     };
-  }, [snapshotEndpoint]);
+  }, [snapshotEndpoint, streamEndpoint]);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const img = imgRef.current;
@@ -121,7 +156,7 @@ export const CameraView: React.FC<Props> = ({
               : 'bg-slate-800 text-slate-400 border-slate-700'
           }`}
         >
-          {snapshotUrl && !cameraError ? 'SNAPSHOT LIVE' : 'NO FEED'}
+          {snapshotUrl && !cameraError ? (isVideo ? 'LIVE VIDEO' : 'SNAPSHOT') : 'NO FEED'}
         </span>
       </div>
 
@@ -137,7 +172,7 @@ export const CameraView: React.FC<Props> = ({
             <img
               ref={imgRef}
               src={snapshotUrl}
-              alt="ESP32 Camera Snapshot"
+              alt="Camera view"
               className="w-full h-auto block select-none"
               draggable={false}
             />
@@ -165,7 +200,7 @@ export const CameraView: React.FC<Props> = ({
           <div className="text-center p-6 text-slate-500 flex flex-col items-center">
             <CameraOff className="w-9 h-9 mb-2 opacity-50 text-slate-400" />
             <p className="text-xs font-mono text-slate-400">
-              {cameraError ?? 'Waiting for camera snapshot...'}
+              {cameraError ?? 'Waiting for the camera...'}
             </p>
             <p className="text-[11px] text-slate-600 mt-1">
               Click-to-track activates when a camera image is available

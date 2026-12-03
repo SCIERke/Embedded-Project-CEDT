@@ -84,6 +84,7 @@ func main() {
 
 	mux.HandleFunc("GET /api/v1/telemetry/stream", streamHandler(data))
 	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(frames, cfg.CameraURL))
+	mux.HandleFunc("GET /api/v1/camera/stream", cameraStreamHandler(frames, frameMaxAge))
 	mux.HandleFunc("POST /api/v1/control/target", targetHandler(publish, cfg.TargetTopic, frames))
 	mux.HandleFunc("POST /api/v1/control/tracking", trackingHandler(publish))
 	mux.HandleFunc("POST /api/v1/control/stop", runHandler(publish, false))
