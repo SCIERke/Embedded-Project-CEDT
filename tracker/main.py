@@ -4,65 +4,81 @@ Over MQTT it also sends annotated JPEGs to camera/frame and takes clicks / auto 
 
 Env: SOURCE (0 = device camera, or a stream URL / video file), SHOW (1/0), MQTT_HOST, MQTT_PORT, MQTT_TOPIC
 """
-import json
-import os
-import queue
+import sys
 import time
 
 import cv2
 from ultralytics import YOLO
 
+import config
 from lock import Lock
+from mqtt_link import MqttLink
 
-SOURCE = os.getenv("SOURCE", "0")
-SOURCE = int(SOURCE) if SOURCE.isdigit() else SOURCE
-SHOW = os.getenv("SHOW", "1") == "1"
-MQTT_HOST = os.getenv("MQTT_HOST")
-MQTT_TOPIC = os.getenv("MQTT_TOPIC", "gimbal/target")
-FRAME_TOPIC, SELECT_TOPIC = "camera/frame", "tracker/select"
-FRAME_FPS, FRAME_WIDTH = 5, 640  # what the dashboard gets
-AIM_Y = 0.2
 
-client = None
-commands = queue.SimpleQueue()  # filled by the MQTT thread, drained between frames
-if MQTT_HOST:
-    import paho.mqtt.client as mqtt
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-    client.on_connect = lambda c, *_: c.subscribe(SELECT_TOPIC)
-    client.on_message = lambda c, userdata, m: commands.put(m.payload)
-    client.connect_async(MQTT_HOST, int(os.getenv("MQTT_PORT", "1883")))  # retries in the background if the broker is down
-    client.loop_start()
+def detections(result):
+    """Track ids and their (cx, cy, w, h) boxes in one frame."""
+    if result.boxes.id is None:
+        return [], []
+    return result.boxes.id.int().tolist(), result.boxes.xywh.tolist()
 
-model = YOLO("yolo11n.pt")  # baked into the image / auto-downloads on first run
 
-lock, last_frame = Lock(), 0.0
-for r in model.track(source=SOURCE, classes=[0], tracker="bytetrack.yaml", stream=True, show=SHOW, verbose=False):
-    if r.boxes.id is None:
-        ids, boxes = [], []
-    else:
-        ids, boxes = r.boxes.id.int().tolist(), r.boxes.xywh.tolist()
-    h, w = r.orig_shape
+def aim_error(box, width, height):
+    """Offset of the box's aim point from the frame centre, -1..1 on each axis."""
+    x, y, _, box_height = box
+    ex = (x - width / 2) / (width / 2)
+    ey = (y - box_height / 2 + config.AIM_Y * box_height - height / 2) / (height / 2)
+    return ex, ey
 
-    while not commands.empty():
-        lock.handle(commands.get(), ids, boxes, w, h)
-    i = lock.update(ids, boxes)
 
-    if i is not None:
-        x, y, bw, bh = boxes[i]
-        ex = (x - w / 2) / (w / 2)
-        ey = (y - bh / 2 + AIM_Y * bh - h / 2) / (h / 2)
-        print(f"id={ids[i]} ex={ex:+.2f} ey={ey:+.2f}", flush=True)
-        if client:
-            client.publish(MQTT_TOPIC, json.dumps({"id": ids[i], "ex": round(ex, 3), "ey": round(ey, 3)}))
+def dashboard_jpeg(result, locked_box):
+    """The annotated frame as JPEG bytes, the locked box highlighted, or None if encoding fails."""
+    img = result.plot()
+    if locked_box is not None:
+        x, y, w, h = locked_box
+        cv2.rectangle(img, (int(x - w / 2), int(y - h / 2)), (int(x + w / 2), int(y + h / 2)), (0, 255, 0), 6)
+    height, width = result.orig_shape
+    if width > config.FRAME_WIDTH:
+        img = cv2.resize(img, (config.FRAME_WIDTH, round(height * config.FRAME_WIDTH / width)))
+    ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, config.JPEG_QUALITY])
+    return jpg.tobytes() if ok else None
 
-    if client and time.monotonic() - last_frame >= 1 / FRAME_FPS:
-        last_frame = time.monotonic()
-        img = r.plot()
-        if i is not None:
-            x, y, bw, bh = boxes[i]
-            cv2.rectangle(img, (int(x - bw / 2), int(y - bh / 2)), (int(x + bw / 2), int(y + bh / 2)), (0, 255, 0), 6)
-        if w > FRAME_WIDTH:
-            img = cv2.resize(img, (FRAME_WIDTH, round(h * FRAME_WIDTH / w)))
-        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
-        if ok:
-            client.publish(FRAME_TOPIC, jpg.tobytes())
+
+def run(cfg):
+    link = MqttLink(cfg.mqtt_host, cfg.mqtt_port, config.SELECT_TOPIC) if cfg.mqtt_host else None
+    model = YOLO(config.MODEL)
+    lock, last_frame = Lock(), 0.0
+
+    for result in model.track(source=cfg.source, classes=[config.PERSON_CLASS], tracker=config.TRACKER,
+                              stream=True, show=cfg.show, verbose=False):
+        ids, boxes = detections(result)
+        height, width = result.orig_shape
+        if link:
+            for payload in link.messages():
+                lock.handle(payload, ids, boxes, width, height)
+
+        i = lock.update(ids, boxes)
+        locked_box = None if i is None else boxes[i]
+        if locked_box is not None:
+            ex, ey = aim_error(locked_box, width, height)
+            print(f"id={ids[i]} ex={ex:+.2f} ey={ey:+.2f}", flush=True)
+            if link:
+                link.publish_json(cfg.target_topic,
+                                  {"id": ids[i], "ex": round(ex, 3), "ey": round(ey, 3)})
+
+        if link and time.monotonic() - last_frame >= 1 / config.FRAME_FPS:
+            last_frame = time.monotonic()
+            jpg = dashboard_jpeg(result, locked_box)
+            if jpg:
+                link.publish(config.FRAME_TOPIC, jpg)
+
+
+def main():
+    try:
+        cfg = config.load()
+    except ValueError as error:
+        sys.exit(f"config: {error}")
+    run(cfg)
+
+
+if __name__ == "__main__":
+    main()

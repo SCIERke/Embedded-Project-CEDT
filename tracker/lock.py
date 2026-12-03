@@ -1,7 +1,7 @@
 """Which person to follow. No ML imports, so it can be tested on its own."""
 import json
 
-LOST_FRAMES = 30  # frames without the locked person before giving up on them
+from config import LOST_FRAMES
 
 
 def pick(ids, boxes, x, y):
