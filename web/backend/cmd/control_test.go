@@ -41,7 +41,13 @@ func TestStopAndStart(t *testing.T) {
 		pidHandler(pub)(w, httptest.NewRequest("POST", "/", strings.NewReader(`{}`)))
 	}, 400, t)
 
-	want := []sent{{runTopic, true, `{"run":0}`}, {runTopic, true, `{"run":1}`}, {runTopic, true, `{"run":0}`}}
+	off := sent{selectTopic, false, `{"mode":"off"}`} // stop also stops the tracker
+	stopAlert, startAlert := sent{notifyTopic, false, "Gimbal STOP sent"}, sent{notifyTopic, false, "Gimbal start sent"}
+	want := []sent{
+		{runTopic, true, `{"run":0}`}, off, stopAlert,
+		{runTopic, true, `{"run":1}`}, startAlert,
+		{runTopic, true, `{"run":0}`}, off, stopAlert,
+	}
 	if len(log) != len(want) {
 		t.Fatalf("published %v", log)
 	}

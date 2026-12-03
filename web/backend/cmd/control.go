@@ -17,9 +17,18 @@ type publishFunc func(topic string, retained bool, msg string) bool
 // setRun is retained so a gimbal that reboots or reconnects gets the last state.
 func setRun(pub publishFunc, run bool) bool {
 	if run {
-		return pub(runTopic, true, `{"run":1}`)
+		sent := pub(runTopic, true, `{"run":1}`)
+		if sent {
+			pub(notifyTopic, false, "Gimbal start sent")
+		}
+		return sent
 	}
-	return pub(runTopic, true, `{"run":0}`)
+	stopped := pub(runTopic, true, `{"run":0}`)
+	sent := pub(selectTopic, false, `{"mode":"off"}`) && stopped
+	if sent {
+		pub(notifyTopic, false, "Gimbal STOP sent")
+	}
+	return sent
 }
 
 // reply says the command was sent. The gimbal confirms through "run" in its telemetry.

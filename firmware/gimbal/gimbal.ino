@@ -33,6 +33,7 @@ const float HFOV = 60.0f, VFOV = 45.0f;
 
 const float TRACK_SIGN_YAW = +1, TRACK_SIGN_PITCH = +1;
 const float TARGET_MAX = 45.0f;
+const float TRACK_GAIN = 0.6f;             // share of the tracker error applied per frame; lower if it overshoots
 const uint32_t TARGET_TIMEOUT_MS = 2000;   // tracker went quiet -> return to centre
 const float KP_MAX = 5.0f, KI_MAX = 0.5f, KD_MAX = 0.5f;   // limits for gains received over MQTT
 
@@ -90,6 +91,9 @@ void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
   if (!running || !jsonNum(buf, "\"ex\"", ex) || !jsonNum(buf, "\"ey\"", ey)) return;
   tracking = jsonNum(buf, "\"id\"", id);   // a manual aim has no id and stays until replaced
   lastTarget = millis();
+  float gain = tracking ? TRACK_GAIN : 1.0f;
+  ex *= gain;
+  ey *= gain;
 
   yawTarget   = constrain(angles.yaw   + TRACK_SIGN_YAW   * ex * HFOV / 2, -TARGET_MAX, TARGET_MAX);
   pitchTarget = constrain(angles.pitch + TRACK_SIGN_PITCH * ey * VFOV / 2, -TARGET_MAX, TARGET_MAX);
