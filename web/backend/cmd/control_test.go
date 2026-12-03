@@ -51,3 +51,22 @@ func TestStopAndStart(t *testing.T) {
 		}
 	}
 }
+
+func TestPIDAndReset(t *testing.T) {
+	var log []sent
+	pub := record(&log)
+	pid := func(body string, want int) {
+		post(func(w *httptest.ResponseRecorder) {
+			pidHandler(pub)(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		}, want, t)
+	}
+	pid(`{"kp":1.5,"ki":0,"kd":0.05}`, 204)
+	pid(`{"kp":50,"ki":0,"kd":0}`, 400)
+	pid(`{"kp":-1,"ki":0,"kd":0}`, 400)
+	post(func(w *httptest.ResponseRecorder) { resetHandler(pub)(w, httptest.NewRequest("POST", "/", nil)) }, 204, t)
+
+	want := []sent{{cmdTopic, false, `{"kp":1.500,"ki":0.000,"kd":0.050}`}, {cmdTopic, false, `{"reset":1}`}}
+	if len(log) != 2 || log[0] != want[0] || log[1] != want[1] {
+		t.Fatalf("published %v", log)
+	}
+}
