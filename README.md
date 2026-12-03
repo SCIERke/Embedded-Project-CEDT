@@ -85,7 +85,9 @@ make gimbal BOARD=esp32:esp32:d1_uno32 PORT=/dev/cu.usbserial-1130
 | `GET /api/v1/telemetry/stream` | Every message, live (Server-Sent Events, use `EventSource`) |
 | `POST /api/v1/control/target` `{"ex","ey"}` (-1..1) | Aim the gimbal |
 | `GET /api/v1/camera/snapshot` | One JPEG from the camera node |
-| `POST /api/v1/control/pid`, `/reset` | Stubs: reply OK, do nothing yet |
+| `POST /api/v1/control/stop`, `/start` | Stop: gimbal holds position, ignores targets, stays stopped across reboots until start. `run` in telemetry confirms it. All-zero PID gains also mean stop |
+| `POST /api/v1/control/pid` `{"kp","ki","kd"}` | Set gains (kp 0..5, ki and kd 0..0.5); lost on gimbal reboot |
+| `POST /api/v1/control/reset` | Zero the gimbal angles and targets |
 
 ## (Production) Intialize Cloud Instance (Google Cloud) for Cloud Storage
 

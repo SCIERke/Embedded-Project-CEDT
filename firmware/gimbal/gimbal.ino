@@ -9,6 +9,8 @@
 #define SERIAL_BAUDRATE 115200
 #define WIRE_CLOCK 400000
 #define TARGET_TOPIC "gimbal/target"
+#define CMD_TOPIC "gimbal/cmd"   // {"kp","ki","kd"} or {"reset":1}
+#define RUN_TOPIC "gimbal/run"   // {"run":0|1}, retained, so a rebooted gimbal stays stopped
 #define NODE_ID "n1"
 #define DATA_TOPIC "nodes/" NODE_ID "/data"   // gateway subscribes nodes/+/data
 #define PUBLISH_MS 200
@@ -31,20 +33,63 @@ const float HFOV = 60.0f, VFOV = 45.0f;
 
 const float TRACK_SIGN_YAW = +1, TRACK_SIGN_PITCH = +1;
 const float TARGET_MAX = 45.0f;
+const uint32_t TARGET_TIMEOUT_MS = 2000;   // tracker went quiet -> return to centre
+const float KP_MAX = 5.0f, KI_MAX = 0.5f, KD_MAX = 0.5f;   // limits for gains received over MQTT
 
 float yawTarget, pitchTarget;
+bool running = true;     // false = no new servo commands, so the servos hold where they are
+bool tracking = false;   // last target came from the tracker (it carries an "id"), so it can time out
+uint32_t lastTarget;
 
 Angles angles = {0, 0, 0};
 uint32_t lastMicros;
 
-void onTarget(const char *topic, const uint8_t *payload, unsigned int len) {
+void zeroGimbal() {
+  angles = {0, 0, 0};
+  iRoll = iPitch = iYaw = 0;
+  yawTarget = pitchTarget = 0;
+  tracking = false;
+}
+
+void setRunning(bool run) {
+  if (run == running) return;
+  running = run;
+  iRoll = iPitch = iYaw = 0;
+  yawTarget = pitchTarget = 0;
+  tracking = false;
+  Serial.println(run ? "RUNNING" : "STOPPED (servos hold position)");
+}
+
+void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
   char buf[96];
   len = min(len, (unsigned int)sizeof(buf) - 1);
   memcpy(buf, payload, len);
   buf[len] = 0;
 
-  float ex, ey;
-  if (!jsonNum(buf, "\"ex\"", ex) || !jsonNum(buf, "\"ey\"", ey)) return;
+  if (strcmp(topic, RUN_TOPIC) == 0) {
+    float run;
+    if (jsonNum(buf, "\"run\"", run)) setRunning(run != 0);
+    return;
+  }
+
+  if (strcmp(topic, CMD_TOPIC) == 0) {
+    float reset, p, i, d;
+    if (jsonNum(buf, "\"reset\"", reset)) {
+      if (reset != 0) zeroGimbal();
+    } else if (jsonNum(buf, "\"kp\"", p) && jsonNum(buf, "\"ki\"", i) && jsonNum(buf, "\"kd\"", d)) {
+      Kp = constrain(p, 0.0f, KP_MAX);   // not saved: a reboot restores the defaults above
+      Ki = constrain(i, 0.0f, KI_MAX);
+      Kd = constrain(d, 0.0f, KD_MAX);
+      iRoll = iPitch = iYaw = 0;
+      Serial.printf("Kp %.3f Ki %.3f Kd %.3f\n", Kp, Ki, Kd);
+    }
+    return;
+  }
+
+  float ex, ey, id;
+  if (!running || !jsonNum(buf, "\"ex\"", ex) || !jsonNum(buf, "\"ey\"", ey)) return;
+  tracking = jsonNum(buf, "\"id\"", id);   // a manual aim has no id and stays until replaced
+  lastTarget = millis();
 
   yawTarget   = constrain(angles.yaw   + TRACK_SIGN_YAW   * ex * HFOV / 2, -TARGET_MAX, TARGET_MAX);
   pitchTarget = constrain(angles.pitch + TRACK_SIGN_PITCH * ey * VFOV / 2, -TARGET_MAX, TARGET_MAX);
@@ -65,9 +110,12 @@ void handleSerial() {
   char c = Serial.read();
 
   if (c == 'r') {
-    angles = {0, 0, 0};
-    iRoll = iPitch = iYaw = 0;
-    yawTarget = pitchTarget = 0;
+    zeroGimbal();
+    return;
+  }
+
+  if (c == 's' || c == 'g') {   // stop / go, works without WiFi
+    setRunning(c == 'g');
     return;
   }
 
@@ -103,8 +151,10 @@ void setup() {
 
   Serial.println("Connecting to wifi...");
   wifiBegin();   // result ignored on purpose: wifiLoop() retries, balancing doesn't need wifi
-  mqttBegin("gimbal", onTarget);
+  mqttBegin("gimbal", onMessage);
   mqttSubscribe(TARGET_TOPIC);
+  mqttSubscribe(RUN_TOPIC);
+  mqttSubscribe(CMD_TOPIC);
 
   lastMicros = micros();
 }
@@ -128,9 +178,17 @@ void loop() {
 
   updateAngles(angles, d, dt);
 
-  float sr = pid(0, iRoll,   axRoll,  angles.roll,  d.gx, dt);
-  float sp = pid(pitchTarget, iPitch, axPitch, angles.pitch, d.gy, dt);
-  float sy = pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
+  if (tracking && millis() - lastTarget > TARGET_TIMEOUT_MS) {
+    tracking = false;
+    yawTarget = pitchTarget = 0;
+  }
+
+  static float sr = 90 + axRoll.trim, sp = 90 + axPitch.trim, sy = 90 + axYaw.trim;   // last commanded
+  if (running) {
+    sr = pid(0, iRoll,   axRoll,  angles.roll,  d.gx, dt);
+    sp = pid(pitchTarget, iPitch, axPitch, angles.pitch, d.gy, dt);
+    sy = pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
+  }
 
   static uint32_t lastPrint = 0;
   if (millis() - lastPrint > 50) {
@@ -142,8 +200,8 @@ void loop() {
   if (millis() - lastPub > PUBLISH_MS) {
     lastPub = millis();
     char b[192];
-    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f}",
-             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy);
+    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f,\"run\":%d}",
+             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running);
     mqttPublish(DATA_TOPIC, b);
   }
 }

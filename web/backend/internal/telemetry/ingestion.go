@@ -19,6 +19,9 @@ type IngestionService struct {
 	mu           sync.RWMutex
 	latestPoint  *SensorPayload
 	latestUpdate time.Time
+
+	// OnPayload, if set, receives every accepted payload (MQTT and HTTP). Set it before serving.
+	OnPayload func(raw []byte)
 }
 
 // SensorPayload represents standard payload received from node or gateway
@@ -32,6 +35,8 @@ type SensorPayload struct {
 	Timestamp   *int64                 `json:"ts,omitempty"`
 	Orientation *OrientationData       `json:"orientation,omitempty"`
 	RawSensors  map[string]interface{} `json:"sensors,omitempty"`
+
+	Run *int `json:"run,omitempty"` // 0 = the gimbal reports it is stopped
 
 	// Direct flat fields supported for easy ESP32 JSON serialization
 	Roll   *float64 `json:"roll,omitempty"`
@@ -73,6 +78,18 @@ func (s *IngestionService) ProcessPayload(ctx context.Context, defaultNodeID str
 		nodeID = "unknown_node"
 	}
 	payload.NodeID = nodeID
+	payload.Node = nodeID
+	if o := payload.Orientation; o != nil { // stream consumers read the flat fields
+		if payload.Roll == nil {
+			payload.Roll = &o.Roll
+		}
+		if payload.Pitch == nil {
+			payload.Pitch = &o.Pitch
+		}
+		if payload.Yaw == nil {
+			payload.Yaw = &o.Yaw
+		}
+	}
 
 	ts := time.Now()
 	if payload.Timestamp != nil && *payload.Timestamp > 0 {
@@ -84,11 +101,6 @@ func (s *IngestionService) ProcessPayload(ctx context.Context, defaultNodeID str
 		fields["seq"] = payload.Seq
 	}
 
-	if payload.Orientation != nil {
-		fields["roll"] = payload.Orientation.Roll
-		fields["pitch"] = payload.Orientation.Pitch
-		fields["yaw"] = payload.Orientation.Yaw
-	}
 	if payload.Roll != nil {
 		fields["roll"] = *payload.Roll
 	}
@@ -120,25 +132,31 @@ func (s *IngestionService) ProcessPayload(ctx context.Context, defaultNodeID str
 		fields["temp"] = *payload.Temp
 	}
 
+	for name, v := range map[string]*float64{"sr": payload.ServoRoll, "sp": payload.ServoPitch, "sy": payload.ServoYaw} {
+		if v != nil {
+			fields[name] = *v
+		}
+	}
+
 	// Dynamic custom sensor attributes
 	for k, v := range payload.RawSensors {
 		fields[k] = v
 	}
 
 	pt := storage.SensorPoint{
-		Measurement: "gimbal_telemetry",
+		Measurement: "gimbal", // same table and tag the gateway writes and Grafana reads
 		Tags: map[string]string{
-			"node_id": nodeID,
+			"node": nodeID,
 		},
 		Fields:    fields,
 		Timestamp: ts,
 	}
 
-	// Save latest in memory for fast frontend polling
-	s.mu.Lock()
-	s.latestPoint = &payload
-	s.latestUpdate = ts
-	s.mu.Unlock()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal telemetry: %w", err)
+	}
+	s.record(&payload, ts, raw)
 
 	return s.influx.WritePoint(ctx, pt)
 }
@@ -152,11 +170,19 @@ func (s *IngestionService) SetLatest(data []byte) error {
 	if payload.NodeID == "" {
 		payload.NodeID = payload.Node
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.latestPoint = &payload
-	s.latestUpdate = time.Now()
+	s.record(&payload, time.Now(), data)
 	return nil
+}
+
+// record keeps the payload for the latest endpoint and passes it on to live listeners.
+func (s *IngestionService) record(p *SensorPayload, ts time.Time, raw []byte) {
+	s.mu.Lock()
+	s.latestPoint = p
+	s.latestUpdate = ts
+	s.mu.Unlock()
+	if s.OnPayload != nil {
+		s.OnPayload(raw)
+	}
 }
 
 // HTTPHandler returns an http.HandlerFunc to ingest telemetry via POST /api/v1/telemetry
