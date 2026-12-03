@@ -7,8 +7,8 @@ TFVARS  := -var project_id=$(PROJECT) -var zone=$(ZONE)
 .PHONY: libs check-env tf-plan tf-apply tf-destroy firmware-secrets gimbal gateway tracker-dev
 
 # ---- Development Commands ----
-dev: ## InfluxDB :8181, Grafana :3000 (dashboard "Gimbal"), MQTT :1883, backend click UI :8000
-	docker compose up -d --build sensor-db mqtt-broker grafana backend
+dev: ## frontend :3000, backend API :8000, Grafana :3001 (dashboard "Gimbal"), InfluxDB :8181, MQTT :1883
+	docker compose up -d --build sensor-db mqtt-broker grafana backend frontend
 
 # Tracker dev mode: laptop webcam, runs on the host (Docker on macOS can't reach the camera).
 # Starts the MQTT broker, then tracks and publishes to it. make tracker-dev SOURCE=1 for another camera, or a video file.

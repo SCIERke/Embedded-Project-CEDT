@@ -1,145 +1,112 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
+	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
-	"sync"
+	"os/signal"
+	"syscall"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/gin-gonic/gin"
-
 	"github.com/SCIERke/Embedded-Project-CEDT/web/backend/internal/config"
+	"github.com/SCIERke/Embedded-Project-CEDT/web/backend/internal/storage"
+	"github.com/SCIERke/Embedded-Project-CEDT/web/backend/internal/telemetry"
 )
-
-const dataTopic = "gateway/data" // node messages forwarded by the gateway
-
-// hub fans MQTT messages out to the connected browsers.
-type hub struct {
-	mu   sync.Mutex
-	subs map[chan string]struct{}
-}
-
-func newHub() *hub { return &hub{subs: map[chan string]struct{}{}} }
-
-func (h *hub) subscribe() (chan string, func()) {
-	ch := make(chan string, 16)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.subs[ch] = struct{}{}
-	return ch, func() {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		delete(h.subs, ch)
-	}
-}
-
-// publish drops invalid JSON, and drops messages for browsers that can't keep up.
-func (h *hub) publish(payload []byte) {
-	var b bytes.Buffer
-	if json.Compact(&b, payload) != nil { // also strips newlines, which would break SSE framing
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for ch := range h.subs {
-		select {
-		case ch <- b.String():
-		default:
-		}
-	}
-}
 
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("config", "error", err)
+		slog.Error("failed to load configuration", "error", err)
 		os.Exit(1)
 	}
+
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	slog.Info("starting backend",
+		"listen", cfg.Listen,
+		"influx_url", cfg.InfluxURL,
+		"influx_bucket", cfg.InfluxBucket,
+		"env", cfg.ServerEnvironment,
+	)
 
-	// Connects in the background and keeps retrying, so the backend starts even if the broker is down.
-	data := newHub()
-	mq := mqtt.NewClient(mqtt.NewClientOptions().AddBroker(cfg.MQTTURL).SetClientID("backend").
-		SetAutoReconnect(true).SetConnectRetry(true).
-		SetOnConnectHandler(func(c mqtt.Client) { // runs again after every reconnect
-			t := c.Subscribe(dataTopic, 0, func(_ mqtt.Client, m mqtt.Message) { data.publish(m.Payload()) })
-			if t.Wait() && t.Error() != nil {
-				slog.Error("subscribe", "topic", dataTopic, "error", t.Error())
-			}
-		}))
-	mq.Connect()
-
-	if cfg.ServerEnvironment != "dev" {
-		gin.SetMode(gin.ReleaseMode)
-	}
-	cam := http.Client{Timeout: 3 * time.Second}
-	r := gin.New()
-	r.Use(gin.Recovery())
-
-	r.StaticFile("/", filepath.Join(cfg.StaticDir, "index.html"))
-
-	// Live node data as Server-Sent Events.
-	r.GET("/events", func(c *gin.Context) {
-		ch, unsubscribe := data.subscribe()
-		defer unsubscribe()
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-cache")
-		c.Writer.Flush()
-		for {
-			select {
-			case msg := <-ch:
-				if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", msg); err != nil {
-					return
-				}
-				c.Writer.Flush()
-			case <-c.Request.Context().Done():
-				return
-			}
-		}
-	})
-
-	// One camera frame for the click UI.
-	r.GET("/snapshot", func(c *gin.Context) {
-		if cfg.CameraURL == "" {
-			c.String(http.StatusServiceUnavailable, "SERVER_CAMERA_URL not set")
-			return
-		}
-		resp, err := cam.Get(cfg.CameraURL + "/capture")
-		if err != nil || resp.StatusCode != http.StatusOK {
-			c.String(http.StatusBadGateway, "camera unavailable")
-			return
-		}
-		defer resp.Body.Close()
-		c.Header("Cache-Control", "no-store")
-		c.DataFromReader(http.StatusOK, resp.ContentLength, "image/jpeg", resp.Body, nil)
-	})
-
-	r.POST("/click", func(c *gin.Context) {
-		var in struct {
-			X *float64 `json:"x" binding:"required,gte=0,lte=1"`
-			Y *float64 `json:"y" binding:"required,gte=0,lte=1"`
-		}
-		if err := c.ShouldBindJSON(&in); err != nil {
-			c.String(http.StatusBadRequest, "want {\"x\":0..1,\"y\":0..1}")
-			return
-		}
-		if !mq.IsConnectionOpen() {
-			c.String(http.StatusServiceUnavailable, "mqtt broker unreachable")
-			return
-		}
-		mq.Publish(cfg.TargetTopic, 0, false, fmt.Sprintf(`{"ex":%.3f,"ey":%.3f}`, (*in.X-0.5)*2, (*in.Y-0.5)*2))
-		c.Status(http.StatusNoContent)
-	})
-
-	slog.Info("listening", "addr", cfg.Listen)
-	if err := r.Run(cfg.Listen); err != nil {
-		slog.Error("server", "error", err)
+	// 1. Initialize InfluxDB Client
+	influxClient, err := storage.NewInfluxClient(cfg)
+	if err != nil {
+		slog.Error("failed to initialize InfluxDB client", "error", err)
 		os.Exit(1)
 	}
+
+	// 2. Initialize Telemetry Ingestion Service
+	ingestionSvc := telemetry.NewIngestionService(influxClient)
+
+	// MQTT connects in the background and keeps retrying, so the backend starts even if the broker is down.
+	data := newHub()
+	mq := connectMQTT(cfg, func(payload []byte) {
+		// The gateway already stores these in InfluxDB, so only update what the frontend reads.
+		if err := ingestionSvc.SetLatest(payload); err != nil {
+			slog.Warn("bad telemetry from MQTT", "error", err)
+			return
+		}
+		data.publish(payload)
+	})
+
+	// 3. HTTP Server Routing
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc("/api/v1/telemetry", ingestionSvc.HTTPHandler())
+	mux.HandleFunc("/api/v1/telemetry/latest", ingestionSvc.LatestHandler())
+
+	mux.HandleFunc("GET /api/v1/telemetry/stream", streamHandler(data))
+	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(cfg.CameraURL))
+	mux.HandleFunc("POST /api/v1/control/target", targetHandler(func(msg string) bool {
+		if !mq.IsConnectionOpen() {
+			return false
+		}
+		mq.Publish(cfg.TargetTopic, 0, false, msg)
+		return true
+	}))
+
+	// Stubs for frontend controls: they reply OK but nothing reaches the gimbal yet
+	mux.HandleFunc("/api/v1/control/pid", func(w http.ResponseWriter, r *http.Request) {
+		slog.Info("received PID update from frontend")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"pid_updated"}`))
+	})
+	mux.HandleFunc("/api/v1/control/reset", func(w http.ResponseWriter, r *http.Request) {
+		slog.Info("received zero reset from frontend")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"zeroed"}`))
+	})
+
+	server := &http.Server{
+		Addr:    cfg.Listen,
+		Handler: mux,
+	}
+
+	// 4. Start HTTP Server in background
+	go func() {
+		slog.Info("HTTP server listening", "addr", cfg.Listen)
+		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("HTTP server failed", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	// 5. Graceful Shutdown on SIGINT/SIGTERM
+	stopChan := make(chan os.Signal, 1)
+	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
+	<-stopChan
+
+	slog.Info("shutting down gracefully...")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(ctx); err != nil {
+		slog.Error("server shutdown failed", "error", err)
+	}
+	slog.Info("backend stopped cleanly")
 }

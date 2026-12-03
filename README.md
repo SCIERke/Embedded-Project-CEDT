@@ -61,7 +61,7 @@ flowchart LR
 
 ## Development
 
-For development mode, one command starts the local cloud stack (InfluxDB, Mosquitto, Grafana, Go backend):
+For development mode, one command starts the local cloud stack (InfluxDB, Mosquitto, Grafana, Go backend, React frontend):
 
 ```bash
 cp .env.example .env   # fill WIFI_*, MQTT_HOST (your laptop's LAN IP), SERVER_CAMERA_URL
@@ -74,10 +74,18 @@ make gimbal BOARD=esp32:esp32:d1_uno32 PORT=/dev/cu.usbserial-1130
 ```
 
 
-- Grafana dashboard: <http://localhost:3000> (dashboard "Gimbal")
-- Web page (`web/frontend`): <http://localhost:8000> shows live IMU and servo angles, plus click-to-track (snapshot from the camera node, click sends `{"ex","ey"}` to `gimbal/target`)
-- Data flow: gimbal publishes `nodes/n1/data` → gateway (`nodes/+/data`) → InfluxDB `gimbal` db → Grafana, and gateway → `gateway/data` → backend `/events` (SSE) → web page
+- Web dashboard (React, `web/frontend`): <http://localhost:3000>. For hot reload: `cd web/frontend && npm install && npm run dev` (stop the `frontend` container first; both use port 3000)
+- Grafana: <http://localhost:3001> (dashboard "Gimbal"; if your `.env` has `GRAFANA_PORT=3000`, change it)
+- Data flow: gimbal publishes `nodes/n1/data` → gateway (`nodes/+/data`) → InfluxDB `gimbal` db → Grafana, and gateway → `gateway/data` → backend → frontend
 - Message: `{"node":"n1","seq":1,"roll":0,"pitch":0,"yaw":0,"sr":90,"sp":90,"sy":90}` (`sr`/`sp`/`sy` = commanded servo angles, deg)
+
+| Backend API | Use |
+|---|---|
+| `GET /api/v1/telemetry/latest` | Last message from any node |
+| `GET /api/v1/telemetry/stream` | Every message, live (Server-Sent Events, use `EventSource`) |
+| `POST /api/v1/control/target` `{"ex","ey"}` (-1..1) | Aim the gimbal |
+| `GET /api/v1/camera/snapshot` | One JPEG from the camera node |
+| `POST /api/v1/control/pid`, `/reset` | Stubs: reply OK, do nothing yet |
 
 ## (Production) Intialize Cloud Instance (Google Cloud) for Cloud Storage
 

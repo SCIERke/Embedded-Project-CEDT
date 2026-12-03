@@ -1,102 +1,13 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chicken gimbal</title>
-<style>
-  body { font: 16px system-ui; margin: 0 auto; padding: 16px; max-width: 720px; }
-  img { width: 100%; display: block; cursor: crosshair; background: #222; min-height: 240px; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-variant-numeric: tabular-nums; }
-  caption { text-align: left; font-weight: 600; padding: 4px 0; }
-  th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid #ddd; }
-  th:first-child { text-align: left; }
-  meter { width: 100%; min-width: 120px; }
-  .offline { opacity: .5; }
-  .offline caption { color: #b00; opacity: 1; }
-  #msg { min-height: 1.5em; }
-</style>
-<h1>Chicken gimbal</h1>
-
-<h2>Live data</h2>
-<p id="link" role="status">Connecting to backend…</p>
-<div id="nodes"></div>
-
-<h2>Click to track</h2>
-<img id="snap" alt="camera snapshot">
-<p id="msg" role="status">Click a person in the picture.</p>
-<button onclick="refresh()">Refresh snapshot</button>
-
-<script>
-  const OFFLINE_MS = 2000; // the node publishes every 200 ms
-  const AXES = [["Roll", "roll", "sr"], ["Pitch", "pitch", "sp"], ["Yaw", "yaw", "sy"]];
-  const nodes = new Map(); // node id -> table and its cells
-  const link = document.getElementById("link");
-
-  const el = (tag, parent, text = "") => {
-    const e = parent.appendChild(document.createElement(tag));
-    e.textContent = text; // never innerHTML: MQTT data is untrusted
-    return e;
-  };
-
-  function addNode(id) {
-    const table = el("table", document.getElementById("nodes"));
-    const caption = el("caption", table);
-    const head = el("tr", table);
-    ["Axis", "IMU angle", "Servo angle", "Servo 0–180°"].forEach((t) => el("th", head, t));
-    const rows = AXES.map(([name]) => {
-      const tr = el("tr", table);
-      el("th", tr, name);
-      const imu = el("td", tr), servo = el("td", tr), meter = el("meter", el("td", tr));
-      meter.max = 180;
-      meter.setAttribute("aria-label", name + " servo angle");
-      return { imu, servo, meter };
-    });
-    const node = { id, table, caption, rows, seen: 0 };
-    nodes.set(id, node);
-    return node;
-  }
-
-  const deg = (v) => (Number.isFinite(v) ? v.toFixed(1) + "°" : "–");
-
-  const events = new EventSource("/events"); // reconnects by itself
-  events.onopen = () => { link.textContent = "Connected. Waiting for node data…"; };
-  events.onerror = () => { link.textContent = "Backend disconnected, retrying…"; };
-  events.onmessage = (e) => {
-    const d = JSON.parse(e.data);
-    if (typeof d?.node !== "string") return;
-    link.textContent = "Connected.";
-    const node = nodes.get(d.node) ?? addNode(d.node);
-    node.seen = Date.now();
-    node.table.className = "";
-    node.caption.textContent = `Node ${d.node} · message ${d.seq}`;
-    AXES.forEach(([, imuKey, servoKey], i) => {
-      const row = node.rows[i];
-      row.imu.textContent = deg(d[imuKey]);
-      row.servo.textContent = deg(d[servoKey]);
-      row.meter.value = Number.isFinite(d[servoKey]) ? d[servoKey] : 0;
-    });
-  };
-
-  setInterval(() => {
-    for (const n of nodes.values()) {
-      if (Date.now() - n.seen > OFFLINE_MS && !n.table.className) {
-        n.table.className = "offline";
-        n.caption.textContent = `Node ${n.id} · OFFLINE (values are stale)`;
-      }
-    }
-  }, 500);
-
-  const snap = document.getElementById("snap"), msg = document.getElementById("msg");
-  const refresh = () => { snap.src = "/snapshot?t=" + Date.now(); };
-  snap.onerror = () => { msg.textContent = "No snapshot (camera offline?)"; };
-  snap.onclick = async (e) => {
-    const r = snap.getBoundingClientRect();
-    const res = await fetch("/click", {
-      method: "POST",
-      body: JSON.stringify({ x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }),
-    });
-    msg.textContent = res.ok ? "Target sent." : "Failed: " + (await res.text());
-  };
-  refresh();
-</script>
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>frontend</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>
