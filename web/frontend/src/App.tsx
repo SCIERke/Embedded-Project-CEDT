@@ -1,135 +1,193 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { AttitudeIndicator } from './components/AttitudeIndicator';
 import { CameraView } from './components/CameraView';
 import { TelemetryCharts } from './components/TelemetryCharts';
-import type { TelemetryPoint } from './components/TelemetryCharts';
 import { ControlPanel } from './components/ControlPanel';
-import { Radio, Wifi } from 'lucide-react';
+import { useTelemetryStream } from './hooks/useTelemetryStream';
+import { sendTarget } from './services/controlApi';
+import { STALE_AFTER_MS, type NodeState } from './types/telemetry';
+import { Radio, Wifi, AlertCircle, Cpu } from 'lucide-react';
 
 export function App() {
-  const [currentAttitude, setCurrentAttitude] = useState({ roll: 0, pitch: 0, yaw: 0 });
-  const [history, setHistory] = useState<TelemetryPoint[]>([]);
-  const [lastUpdate, setLastUpdate] = useState<string>('Waiting for connection...');
-  const [connected, setConnected] = useState<boolean>(false);
-
-  // Poll latest telemetry from Go backend (or connect WebSocket)
-  useEffect(() => {
-    const fetchLatest = async () => {
-      try {
-        const res = await fetch('/api/v1/telemetry/latest');
-        if (res.ok) {
-          const pt = await res.json();
-          setCurrentAttitude({
-            roll: pt.roll || 0,
-            pitch: pt.pitch || 0,
-            yaw: pt.yaw || 0,
-          });
-          setConnected(true);
-          const timeStr = new Date().toLocaleTimeString();
-          setLastUpdate(timeStr);
-
-          setHistory((prev) => {
-            const next = [...prev, {
-              time: timeStr,
-              roll: Number((pt.roll || 0).toFixed(1)),
-              pitch: Number((pt.pitch || 0).toFixed(1)),
-              yaw: Number((pt.yaw || 0).toFixed(1)),
-              temp: pt.temp || 25,
-            }];
-            return next.slice(-25); // keep latest 25 readings
-          });
-        }
-      } catch {
-        setConnected(false);
-      }
-    };
-
-    const interval = setInterval(fetchLatest, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  const { nodes, streamConnected, now } = useTelemetryStream();
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [controlError, setControlError] = useState<string | null>(null);
 
   const handleTargetClick = async (ex: number, ey: number) => {
+    setControlError(null);
     try {
-      await fetch('/api/v1/control/target', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ex, ey }),
-      });
+      await sendTarget(ex, ey);
     } catch (err) {
-      console.error('Failed to send target click:', err);
+      setControlError(
+        `Aim target failed: ${err instanceof Error ? err.message : 'Network error'}`,
+      );
     }
   };
 
-  const handleUpdatePID = async (kp: number, ki: number, kd: number) => {
-    try {
-      await fetch('/api/v1/control/pid', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kp, ki, kd }),
-      });
-    } catch (err) {
-      console.error('Failed to update PID:', err);
-    }
-  };
+  const nodeIds = Object.keys(nodes).sort();
+  const activeNodeId =
+    selectedNodeId && nodes[selectedNodeId] ? selectedNodeId : nodeIds[0] ?? null;
+  const activeNode = activeNodeId ? nodes[activeNodeId] : null;
+  const isNodeOnline = (n: NodeState) => now - n.lastSeen <= STALE_AFTER_MS;
+  const onlineCount = nodeIds.filter((id) => isNodeOnline(nodes[id])).length;
+  const activeStale = activeNode ? !isNodeOnline(activeNode) : true;
 
-  const handleReset = async () => {
-    try {
-      await fetch('/api/v1/control/reset', { method: 'POST' });
-    } catch (err) {
-      console.error('Failed to reset gimbal:', err);
-    }
-  };
+  const statusState = !streamConnected
+    ? 'disconnected'
+    : onlineCount > 0
+      ? 'online'
+      : nodeIds.length > 0
+        ? 'offline'
+        : 'waiting';
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col p-4 md:p-8">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col p-3 sm:p-4 md:p-8 overflow-x-hidden">
       {/* Top Navigation / Status Header */}
-      <header className="flex flex-col md:flex-row items-start md:items-center justify-between pb-6 border-b border-slate-800 gap-4 mb-6">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-indigo-600/20 border border-indigo-500/30 rounded-lg text-indigo-400">
-              <Radio className="w-6 h-6 animate-pulse" />
-            </div>
-            <div>
-              <h1 className="text-xl md:text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-                Chicken Gimbal <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-mono">CEDT 2026</span>
-              </h1>
-              <p className="text-xs text-slate-400 font-mono">3-Axis Active Stabilization & Target Tracking Dashboard</p>
-            </div>
+      <header className="flex flex-col md:flex-row items-start md:items-center justify-between pb-4 md:pb-6 border-b border-slate-800 gap-4 mb-5">
+        <div className="flex items-center gap-3">
+          <div className="p-2 bg-indigo-600/20 border border-indigo-500/30 rounded-lg text-indigo-400 shrink-0">
+            <Radio className="w-5 h-5 sm:w-6 sm:h-6 animate-pulse" />
+          </div>
+          <div>
+            <h1 className="text-lg sm:text-xl md:text-2xl font-bold tracking-tight text-white flex flex-wrap items-center gap-2">
+              Chicken Gimbal
+              <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 font-mono">
+                CEDT 2026
+              </span>
+            </h1>
+            <p className="text-xs text-slate-400 font-mono">
+              3-Axis Active Stabilization &amp; Target Tracking Dashboard
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-4 text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-3 text-xs font-mono w-full md:w-auto justify-between md:justify-end">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
-            <Wifi className={`w-3.5 h-3.5 ${connected ? 'text-emerald-400' : 'text-slate-500'}`} />
-            <span className={connected ? 'text-emerald-400' : 'text-slate-500'}>
-              {connected ? 'ONLINE' : 'WAITING TELEMETRY'}
+            <Wifi
+              className={`w-3.5 h-3.5 ${
+                statusState === 'online'
+                  ? 'text-emerald-400'
+                  : statusState === 'disconnected'
+                    ? 'text-rose-400'
+                    : statusState === 'offline'
+                      ? 'text-amber-400'
+                      : 'text-slate-500'
+              }`}
+            />
+            <span
+              className={
+                statusState === 'online'
+                  ? 'text-emerald-400'
+                  : statusState === 'disconnected'
+                    ? 'text-rose-400'
+                    : statusState === 'offline'
+                      ? 'text-amber-400'
+                      : 'text-slate-400'
+              }
+            >
+              {statusState === 'online'
+                ? `ONLINE (${onlineCount}/${nodeIds.length})`
+                : statusState === 'disconnected'
+                  ? 'STREAM DISCONNECTED'
+                  : statusState === 'offline'
+                    ? 'ALL NODES OFFLINE'
+                    : 'WAITING TELEMETRY'}
             </span>
           </div>
-          <div className="text-slate-500 hidden sm:block">
-            Updated: <span className="text-slate-300">{lastUpdate}</span>
-          </div>
+          {activeNode && (
+            <div className="text-slate-500">
+              Updated:{' '}
+              <span className={activeStale ? 'text-amber-400' : 'text-slate-300'}>
+                {new Date(activeNode.lastSeen).toLocaleTimeString()}
+              </span>
+            </div>
+          )}
         </div>
       </header>
 
+      {/* Per-Node Selector Bar */}
+      <section className="mb-5 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-mono uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mr-1">
+          <Cpu className="w-3.5 h-3.5" />
+          Nodes:
+        </span>
+        {nodeIds.length === 0 ? (
+          <span className="text-xs font-mono text-slate-500 px-2.5 py-1 rounded-md bg-slate-900/60 border border-slate-800">
+            No nodes detected yet
+          </span>
+        ) : (
+          nodeIds.map((id) => {
+            const node = nodes[id];
+            const online = isNodeOnline(node);
+            const selected = id === activeNodeId;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSelectedNodeId(id)}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-mono border transition-colors ${
+                  selected
+                    ? 'bg-indigo-600/20 border-indigo-500 text-white'
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    online ? 'bg-emerald-400' : 'bg-rose-500'
+                  }`}
+                />
+                <span className="font-semibold">{id}</span>
+                <span className="text-[10px] text-slate-400">
+                  {online ? 'LIVE' : 'OFFLINE'}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </section>
+
+      {/* Control Error Banner */}
+      {controlError && (
+        <div
+          role="alert"
+          className="mb-5 flex items-center justify-between gap-3 px-4 py-2.5 rounded-lg bg-rose-950/70 border border-rose-800 text-rose-200 text-xs font-mono"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{controlError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setControlError(null)}
+            className="text-rose-300 hover:text-white px-2 py-0.5 rounded border border-rose-800/80"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main Grid Content */}
-      <main className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1">
-        {/* Left Column: Artificial Horizon & PID Controls */}
-        <div className="flex flex-col gap-6">
+      <main className="grid grid-cols-1 lg:grid-cols-3 gap-5 md:gap-6 flex-1">
+        {/* Left Column: Artificial Horizon & Controls */}
+        <div className="flex flex-col gap-5 md:gap-6">
           <AttitudeIndicator
-            roll={currentAttitude.roll}
-            pitch={currentAttitude.pitch}
-            yaw={currentAttitude.yaw}
+            nodeId={activeNode?.id}
+            roll={activeNode?.roll ?? 0}
+            pitch={activeNode?.pitch ?? 0}
+            yaw={activeNode?.yaw ?? 0}
+            sr={activeNode?.sr}
+            sp={activeNode?.sp}
+            sy={activeNode?.sy}
+            isStale={activeStale}
+            hasData={Boolean(activeNode)}
           />
-          <ControlPanel
-            onUpdatePID={handleUpdatePID}
-            onReset={handleReset}
-          />
+          <ControlPanel />
         </div>
 
         {/* Center & Right Column: Camera View + History Chart */}
-        <div className="lg:col-span-2 flex flex-col gap-6">
+        <div className="lg:col-span-2 flex flex-col gap-5 md:gap-6">
           <CameraView onTargetClick={handleTargetClick} />
-          <TelemetryCharts data={history} />
+          <TelemetryCharts data={activeNode?.history ?? []} nodeId={activeNode?.id} />
         </div>
       </main>
     </div>
