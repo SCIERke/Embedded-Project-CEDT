@@ -85,6 +85,7 @@ make gimbal BOARD=esp32:esp32:d1_uno32 PORT=/dev/cu.usbserial-1130
 | `GET /api/v1/telemetry/stream` | Every message, live (Server-Sent Events, use `EventSource`) |
 | `POST /api/v1/control/target` `{"ex","ey"}` (-1..1) | A click: with the tracker running, lock the person there; otherwise aim the gimbal once |
 | `POST /api/v1/control/tracking` `{"mode":"auto"\|"off"}` | Auto follows the largest person; stop also sets off |
+| `GET /api/v1/camera/stream` | Annotated tracker video (MJPEG, needs the tracker running). Ends when frames stop for 3 s |
 | `GET /api/v1/camera/snapshot` | Latest annotated tracker frame (`make tracker-dev`), else one JPEG from the camera node |
 | `POST /api/v1/control/stop`, `/start` | Stop: gimbal holds position, ignores targets, stays stopped across reboots until start. `run` in telemetry confirms it. All-zero PID gains also mean stop |
 | `POST /api/v1/control/pid` `{"kp","ki","kd"}` | Set gains (kp 0..5, ki and kd 0..0.5); lost on gimbal reboot |

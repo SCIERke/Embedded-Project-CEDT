@@ -10,7 +10,7 @@ FRAME_TOPIC = "camera/frame"
 SELECT_TOPIC = "tracker/select"
 STATE_TOPIC = "tracker/state"
 
-FRAME_FPS, FRAME_WIDTH, JPEG_QUALITY = 5, 640, 70  # what the dashboard gets
+FRAME_FPS, FRAME_WIDTH, JPEG_QUALITY = 12, 640, 70  # what the dashboard gets
 AIM_Y = 0.2  # aim point, as a fraction of box height below its top
 LOST_FRAMES = 30  # frames without the locked person before giving up on them
 
