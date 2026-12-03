@@ -5,13 +5,18 @@
 
 #define SERIAL_BAUDRATE 115200
 
-// ---- TODO: replace with your OV7670 wiring (these are the AI-Thinker ESP32-CAM pins) ----
+// ponytail: lower TX power trades WiFi range for smaller current peaks (brownout, issue #16).
+// Default is WIFI_POWER_19_5dBm; raise it once the supply is solid, if range is a problem.
+#define CAM_TX_POWER   WIFI_POWER_11dBm
+#define CAM_FRAME_SIZE FRAMESIZE_VGA   // 640x480, the width the tracker and dashboard use; FRAMESIZE_QVGA draws less
+
+// ---- AI-Thinker ESP32-CAM with the bundled OV2640 ----
 #define PIN_PWDN  32
 #define PIN_RESET -1
 #define PIN_XCLK   0
 #define PIN_SIOD  26
 #define PIN_SIOC  27
-#define PIN_D0     5   // OV7670 D0..D7 -> Y2..Y9
+#define PIN_D0     5   // D0..D7 = Y2..Y9
 #define PIN_D1    18
 #define PIN_D2    19
 #define PIN_D3    21
@@ -23,8 +28,6 @@
 #define PIN_HREF  23
 #define PIN_PCLK  22
 
-// ponytail: OV7670 has no JPEG engine, so we grab RGB565 and software-encode (a few FPS at QVGA).
-// Upgrade to an OV2640 (hardware JPEG) if the tracker needs more FPS.
 static bool cameraBegin() {
   camera_config_t c = {};
   c.ledc_channel = LEDC_CHANNEL_0;
@@ -35,9 +38,11 @@ static bool cameraBegin() {
   c.pin_sccb_sda = PIN_SIOD; c.pin_sccb_scl = PIN_SIOC;
   c.pin_pwdn = PIN_PWDN; c.pin_reset = PIN_RESET;
   c.xclk_freq_hz = 20000000;
-  c.pixel_format = PIXFORMAT_RGB565;
-  c.frame_size = FRAMESIZE_QVGA;   // 320x240, plenty for YOLO at 320px
-  c.fb_count = 1;
+  c.pixel_format = PIXFORMAT_JPEG;   // the sensor encodes, so the ESP32 does far less work per frame
+  c.frame_size = CAM_FRAME_SIZE;
+  c.jpeg_quality = 12;               // 0..63, lower = better quality and bigger frames
+  c.fb_count = 2;
+  c.grab_mode = CAMERA_GRAB_LATEST;  // newest frame, less lag
   return esp_camera_init(&c) == ESP_OK;
 }
 
@@ -49,36 +54,28 @@ void handleStream() {
   while (client.connected()) {
     camera_fb_t *fb = esp_camera_fb_get();
     if (!fb) continue;
-    uint8_t *jpg = nullptr;
-    size_t len = 0;
-    bool ok = fmt2jpg(fb->buf, fb->len, fb->width, fb->height, fb->format, 80, &jpg, &len);
-    esp_camera_fb_return(fb);
-    if (!ok) continue;
-    client.printf("--f\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", (unsigned)len);
-    client.write(jpg, len);
+    client.printf("--f\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", (unsigned)fb->len);
+    client.write(fb->buf, fb->len);
     client.print("\r\n");
-    free(jpg);
+    esp_camera_fb_return(fb);
   }
 }
 
 void handleCapture() {   // one JPEG, for the dashboard click-to-track snapshot
   camera_fb_t *fb = esp_camera_fb_get();
   if (!fb) { server.send(503, "text/plain", "no frame"); return; }
-  uint8_t *jpg = nullptr;
-  size_t len = 0;
-  bool ok = fmt2jpg(fb->buf, fb->len, fb->width, fb->height, fb->format, 80, &jpg, &len);
+  server.send_P(200, "image/jpeg", (const char *)fb->buf, fb->len);
   esp_camera_fb_return(fb);
-  if (!ok) { server.send(500, "text/plain", "encode failed"); return; }
-  server.send_P(200, "image/jpeg", (const char *)jpg, len);
-  free(jpg);
 }
 
 void setup() {
   Serial.begin(SERIAL_BAUDRATE);
   if (!cameraBegin()) {
-    Serial.println("OV7670 init failed — check wiring / pin map / OV7670 support in esp32-camera");
+    Serial.println("Camera init failed: reseat the ribbon cable, check the board is an AI-Thinker ESP32-CAM");
     while (true) delay(1000);
   }
+  WiFi.mode(WIFI_STA);              // starts the radio, so TX power applies before the first connect
+  WiFi.setTxPower(CAM_TX_POWER);
   if (!wifiBegin()) Serial.println("WiFi not connected yet, will keep retrying");
   server.on("/stream", handleStream);
   server.on("/capture", handleCapture);
