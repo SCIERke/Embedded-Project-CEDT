@@ -65,7 +65,7 @@ For development mode, one command starts the local cloud stack (InfluxDB, Mosqui
 
 ```bash
 cp .env.example .env   # fill WIFI_*, MQTT_HOST (your laptop's LAN IP), SERVER_CAMERA_URL
-make dev
+make dev       # starts the stack, then prints MQTT traffic (Ctrl+C to leave; make mqtt to watch again)
 make gateway PORT=/dev/cu.usbserial-xxx   # also: make gimbal
 ```
 For macOS test local
