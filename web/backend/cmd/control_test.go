@@ -1,0 +1,53 @@
+package main
+
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+type sent struct {
+	topic    string
+	retained bool
+	msg      string
+}
+
+func record(log *[]sent) publishFunc {
+	return func(topic string, retained bool, msg string) bool {
+		*log = append(*log, sent{topic, retained, msg})
+		return true
+	}
+}
+
+func post(h func(*httptest.ResponseRecorder), want int, t *testing.T) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h(w)
+	if w.Code != want {
+		t.Fatalf("got %d, want %d: %s", w.Code, want, w.Body)
+	}
+}
+
+func TestStopAndStart(t *testing.T) {
+	var log []sent
+	pub := record(&log)
+	post(func(w *httptest.ResponseRecorder) { runHandler(pub, false)(w, httptest.NewRequest("POST", "/", nil)) }, 204, t)
+	post(func(w *httptest.ResponseRecorder) { runHandler(pub, true)(w, httptest.NewRequest("POST", "/", nil)) }, 204, t)
+	// the dashboard's Stop button
+	post(func(w *httptest.ResponseRecorder) {
+		pidHandler(pub)(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"kp":0,"ki":0,"kd":0}`)))
+	}, 204, t)
+	post(func(w *httptest.ResponseRecorder) {
+		pidHandler(pub)(w, httptest.NewRequest("POST", "/", strings.NewReader(`{}`)))
+	}, 400, t)
+
+	want := []sent{{runTopic, true, `{"run":0}`}, {runTopic, true, `{"run":1}`}, {runTopic, true, `{"run":0}`}}
+	if len(log) != len(want) {
+		t.Fatalf("published %v", log)
+	}
+	for i := range want {
+		if log[i] != want[i] {
+			t.Errorf("message %d: %v, want %v", i, log[i], want[i])
+		}
+	}
+}
