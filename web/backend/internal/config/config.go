@@ -26,7 +26,10 @@ type Config struct {
 	MQTTClientID string `env:"MQTT_CLIENT_ID" envDefault:"go-backend"`
 	MQTTUser     string `env:"MQTT_USER"`
 	MQTTPassword string `env:"MQTT_PASSWORD"`
-	MQTTTopic    string `env:"MQTT_SENSOR_TOPIC" envDefault:"nodes/+/data"`
+	MQTTTopic    string `env:"MQTT_SENSOR_TOPIC" envDefault:"gateway/data"` // node messages forwarded by the gateway
+
+	TargetTopic string `env:"SERVER_TARGET_TOPIC" envDefault:"gimbal/target"` // the gimbal's cmd topic
+	CameraURL   string `env:"SERVER_CAMERA_URL"`                              // e.g. http://<esp32-cam-ip>:81 (serves /capture)
 
 	JWTSecret  string        `env:"SERVER_JWT_SECRET"`
 	AccessTTL  time.Duration `env:"SERVER_ACCESS_TTL" envDefault:"15m"`

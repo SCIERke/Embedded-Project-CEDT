@@ -1,3 +1,4 @@
+#include <WiFi.h>
 #include <WebServer.h>
 #include <esp_camera.h>
 #include <proj_wifi.h>
@@ -60,6 +61,18 @@ void handleStream() {
   }
 }
 
+void handleCapture() {   // one JPEG, for the dashboard click-to-track snapshot
+  camera_fb_t *fb = esp_camera_fb_get();
+  if (!fb) { server.send(503, "text/plain", "no frame"); return; }
+  uint8_t *jpg = nullptr;
+  size_t len = 0;
+  bool ok = fmt2jpg(fb->buf, fb->len, fb->width, fb->height, fb->format, 80, &jpg, &len);
+  esp_camera_fb_return(fb);
+  if (!ok) { server.send(500, "text/plain", "encode failed"); return; }
+  server.send_P(200, "image/jpeg", (const char *)jpg, len);
+  free(jpg);
+}
+
 void setup() {
   Serial.begin(SERIAL_BAUDRATE);
   if (!cameraBegin()) {
@@ -68,6 +81,7 @@ void setup() {
   }
   if (!wifiBegin()) Serial.println("WiFi not connected yet, will keep retrying");
   server.on("/stream", handleStream);
+  server.on("/capture", handleCapture);
   server.begin();
   Serial.printf("Stream: http://%s:81/stream\n", WiFi.localIP().toString().c_str());
 }

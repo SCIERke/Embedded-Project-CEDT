@@ -24,6 +24,10 @@ type IngestionService struct {
 // SensorPayload represents standard payload received from node or gateway
 type SensorPayload struct {
 	NodeID      string                 `json:"node_id"`
+	Node        string                 `json:"node,omitempty"` // the firmware's name for node_id
+	ServoRoll   *float64               `json:"sr,omitempty"`   // commanded servo angles, deg
+	ServoPitch  *float64               `json:"sp,omitempty"`
+	ServoYaw    *float64               `json:"sy,omitempty"`
 	Seq         int64                  `json:"seq,omitempty"`
 	Timestamp   *int64                 `json:"ts,omitempty"`
 	Orientation *OrientationData       `json:"orientation,omitempty"`
@@ -137,6 +141,22 @@ func (s *IngestionService) ProcessPayload(ctx context.Context, defaultNodeID str
 	s.mu.Unlock()
 
 	return s.influx.WritePoint(ctx, pt)
+}
+
+// SetLatest records a payload for the frontend without writing it to InfluxDB.
+func (s *IngestionService) SetLatest(data []byte) error {
+	var payload SensorPayload
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return fmt.Errorf("unmarshal telemetry json: %w", err)
+	}
+	if payload.NodeID == "" {
+		payload.NodeID = payload.Node
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.latestPoint = &payload
+	s.latestUpdate = time.Now()
+	return nil
 }
 
 // HTTPHandler returns an http.HandlerFunc to ingest telemetry via POST /api/v1/telemetry

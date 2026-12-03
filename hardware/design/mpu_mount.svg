@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ax" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
+    <marker id="ay" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#27ae60"/></marker>
+    <marker id="az" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+    <marker id="ag" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#666"/></marker>
+  </defs>
+  <rect width="900" height="480" fill="#fff"/>
+  <text x="450" y="32" font-size="20" font-weight="bold" text-anchor="middle">MPU6050 mounting (on the moving camera platform)</text>
+
+  <!-- ============ TOP VIEW ============ -->
+  <text x="225" y="70" font-size="16" font-weight="bold" text-anchor="middle">TOP VIEW (looking down)</text>
+  <!-- camera direction -->
+  <line x1="225" y1="120" x2="225" y2="92" stroke="#666" stroke-width="3" marker-end="url(#ag)"/>
+  <text x="240" y="112" font-size="13" fill="#666">camera looks this way</text>
+  <!-- platform -->
+  <rect x="95" y="130" width="260" height="290" rx="10" fill="#f3d9c0" stroke="#c9742b" stroke-width="2"/>
+  <text x="225" y="410" font-size="12" text-anchor="middle" fill="#8a4b12">camera / phone platform (orange part)</text>
+  <!-- board -->
+  <rect x="170" y="230" width="110" height="80" rx="4" fill="#2c6fbb" stroke="#173e6b" stroke-width="2"/>
+  <rect x="205" y="252" width="30" height="30" fill="#222"/>
+  <text x="225" y="296" font-size="11" fill="#fff" text-anchor="middle">GY-521</text>
+  <!-- axes from board centre (225,270) -->
+  <line x1="225" y1="270" x2="225" y2="165" stroke="#c0392b" stroke-width="4" marker-end="url(#ax)"/>
+  <text x="235" y="160" font-size="16" font-weight="bold" fill="#c0392b">X  (roll)</text>
+  <line x1="225" y1="270" x2="120" y2="270" stroke="#27ae60" stroke-width="4" marker-end="url(#ay)"/>
+  <text x="104" y="262" font-size="16" font-weight="bold" fill="#27ae60">Y</text>
+  <text x="104" y="290" font-size="12" fill="#27ae60">(pitch)</text>
+  <circle cx="300" cy="270" r="9" fill="none" stroke="#2563eb" stroke-width="3"/>
+  <circle cx="300" cy="270" r="3" fill="#2563eb"/>
+  <text x="316" y="266" font-size="16" font-weight="bold" fill="#2563eb">Z (yaw)</text>
+  <text x="316" y="284" font-size="12" fill="#2563eb">points up at you</text>
+
+  <!-- ============ SIDE VIEW ============ -->
+  <text x="675" y="70" font-size="16" font-weight="bold" text-anchor="middle">SIDE VIEW (level, at power-on)</text>
+  <!-- platform -->
+  <rect x="520" y="300" width="260" height="22" fill="#f3d9c0" stroke="#c9742b" stroke-width="2"/>
+  <text x="650" y="345" font-size="12" text-anchor="middle" fill="#8a4b12">camera / phone platform</text>
+  <!-- camera -->
+  <rect x="760" y="262" width="40" height="38" rx="4" fill="#444"/>
+  <circle cx="800" cy="281" r="10" fill="#111" stroke="#888" stroke-width="2"/>
+  <text x="800" y="252" font-size="12" text-anchor="middle" fill="#666">lens</text>
+  <!-- board -->
+  <rect x="590" y="288" width="110" height="12" fill="#2c6fbb" stroke="#173e6b" stroke-width="2"/>
+  <rect x="630" y="278" width="30" height="10" fill="#222"/>
+  <text x="645" y="272" font-size="12" text-anchor="middle" fill="#173e6b">chip face UP</text>
+  <!-- axes from (645,288) -->
+  <line x1="700" y1="290" x2="745" y2="290" stroke="#c0392b" stroke-width="4" marker-end="url(#ax)"/>
+  <text x="710" y="318" font-size="16" font-weight="bold" fill="#c0392b" display="none">X</text>
+  <line x1="645" y1="278" x2="645" y2="140" stroke="#2563eb" stroke-width="4" marker-end="url(#az)"/>
+  <text x="658" y="150" font-size="16" font-weight="bold" fill="#2563eb">Z  (reads +1 g)</text>
+  <!-- Y into page -->
+  <circle cx="560" cy="210" r="11" fill="none" stroke="#27ae60" stroke-width="3"/>
+  <path d="M553,203 L567,217 M567,203 L553,217" stroke="#27ae60" stroke-width="3"/>
+  <text x="580" y="206" font-size="16" font-weight="bold" fill="#27ae60">Y</text>
+  <text x="580" y="224" font-size="12" fill="#27ae60">into the page</text>
+  <text x="722" y="410" font-size="16" font-weight="bold" fill="#c0392b" text-anchor="middle" display="none">X</text>
+  <text x="725" y="215" font-size="16" font-weight="bold" fill="#c0392b" display="none">X</text>
+  <text x="705" y="378" font-size="14" font-weight="bold" fill="#c0392b">X → toward the lens</text>
+
+  <!-- footer -->
+  <line x1="40" y1="440" x2="860" y2="440" stroke="#ddd"/>
+  <text x="450" y="465" font-size="13" text-anchor="middle" fill="#444">Mount flat, rigid, on the LAST moving part. Power on while level and still (calibration). Follow the X/Y arrows printed on your board.</text>
+</svg>

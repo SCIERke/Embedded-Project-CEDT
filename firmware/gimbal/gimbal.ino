@@ -9,6 +9,9 @@
 #define SERIAL_BAUDRATE 115200
 #define WIRE_CLOCK 400000
 #define TARGET_TOPIC "gimbal/target"
+#define NODE_ID "n1"
+#define DATA_TOPIC "nodes/" NODE_ID "/data"   // gateway subscribes nodes/+/data
+#define PUBLISH_MS 200
 
 // ---- Tuning knobs ----
 // PCA9685 channel per axis, mechanical direction (+1/-1), servo trim (deg, level = 90 + trim)
@@ -47,11 +50,14 @@ void onTarget(const char *topic, const uint8_t *payload, unsigned int len) {
   pitchTarget = constrain(angles.pitch + TRACK_SIGN_PITCH * ey * VFOV / 2, -TARGET_MAX, TARGET_MAX);
 }
 
-void pid(float target, float &i, const Axis &ax, float angle, float rate, float dt) {
+// returns the commanded servo angle (hobby servos give no position feedback)
+float pid(float target, float &i, const Axis &ax, float angle, float rate, float dt) {
   float err = target - angle; // Need to change to target
   i = constrain(i + Ki * err * dt, -I_MAX, I_MAX);
   float u = constrain(Kp * err + i - Kd * rate, -OUT_MAX, OUT_MAX);
-  servoWrite(ax.ch, 90.0f + ax.trim + ax.dir * u);
+  float servo = constrain(90.0f + ax.trim + ax.dir * u, 0.0f, 180.0f);
+  servoWrite(ax.ch, servo);
+  return servo;
 }
 
 void handleSerial() {
@@ -122,13 +128,22 @@ void loop() {
 
   updateAngles(angles, d, dt);
 
-  pid(0, iRoll,   axRoll,  angles.roll,  d.gx, dt);
-  pid(pitchTarget, iPitch, axPitch, angles.pitch, d.gy, dt);
-  pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
+  float sr = pid(0, iRoll,   axRoll,  angles.roll,  d.gx, dt);
+  float sp = pid(pitchTarget, iPitch, axPitch, angles.pitch, d.gy, dt);
+  float sy = pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
 
   static uint32_t lastPrint = 0;
   if (millis() - lastPrint > 50) {
     lastPrint = millis();
     Serial.printf("roll %7.2f  pitch %7.2f  yaw %7.2f\n", angles.roll, angles.pitch, angles.yaw);
+  }
+
+  static uint32_t lastPub = 0, seq = 0;   // seq lets the gateway/dashboard see dropped messages
+  if (millis() - lastPub > PUBLISH_MS) {
+    lastPub = millis();
+    char b[192];
+    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f}",
+             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy);
+    mqttPublish(DATA_TOPIC, b);
   }
 }

@@ -4,17 +4,18 @@ ZONE    ?= asia-southeast1-a
 TF      := terraform -chdir=infra/terraform/dev
 TFVARS  := -var project_id=$(PROJECT) -var zone=$(ZONE)
 
-.PHONY: check-env tf-plan tf-apply tf-destroy firmware-secrets gimbal gateway tracker-dev
+.PHONY: libs check-env tf-plan tf-apply tf-destroy firmware-secrets gimbal gateway tracker-dev
 
 # ---- Development Commands ----
-dev:
+dev: ## frontend :3000, backend API :8000, Grafana :3001 (dashboard "Gimbal"), InfluxDB :8181, MQTT :1883
+	docker compose up -d --build sensor-db mqtt-broker grafana backend frontend
 
 # Tracker dev mode: laptop webcam, runs on the host (Docker on macOS can't reach the camera).
 # Starts the MQTT broker, then tracks and publishes to it. make tracker-dev SOURCE=1 for another camera, or a video file.
 SOURCE ?= 0
 tracker-dev:
 	docker compose up -d mqtt-broker
-	cd tracker && SOURCE=$(SOURCE) MQTT_HOST=localhost uv run track.py
+	cd tracker && SOURCE=$(SOURCE) MQTT_HOST=localhost uv run main.py
 
 
 # ---- Production Commands ----
@@ -37,17 +38,22 @@ firmware-secrets:
 	@set -a; . ./.env; set +a; \
 	[ -n "$$WIFI_SSID" ] || { echo "Set WIFI_SSID and WIFI_PASSWORD in .env"; exit 1; }; \
 	[ -n "$$MQTT_HOST" ] || { echo "Set MQTT_HOST in .env"; exit 1; }; \
-	printf '#pragma once\n#define WIFI_SSID "%s"\n#define WIFI_PASSWORD "%s"\n#define MQTT_HOST "%s"\n#define MQTT_PORT %s\n#define MQTT_USER "%s"\n#define MQTT_PASSWORD "%s"\n#define TELEGRAM_BOT_TOKEN "%s"\n#define TELEGRAM_CHAT_ID "%s"\n' \
-		"$$WIFI_SSID" "$$WIFI_PASSWORD" "$$MQTT_HOST" "$${MQTT_PORT:-1883}" "$$MQTT_USER" "$$MQTT_PASSWORD" "$$TELEGRAM_BOT_TOKEN" "$$TELEGRAM_CHAT_ID" > firmware/common/src/secrets.h
+	printf '#pragma once\n#define WIFI_SSID "%s"\n#define WIFI_PASSWORD "%s"\n#define MQTT_HOST "%s"\n#define MQTT_PORT %s\n#define MQTT_USER "%s"\n#define MQTT_PASSWORD "%s"\n#define TELEGRAM_BOT_TOKEN "%s"\n#define TELEGRAM_CHAT_ID "%s"\n#define INFLUX_URL "%s"\n#define INFLUX_DB "%s"\n' \
+		"$$WIFI_SSID" "$$WIFI_PASSWORD" "$$MQTT_HOST" "$${MQTT_PORT:-1883}" "$$MQTT_USER" "$$MQTT_PASSWORD" "$$TELEGRAM_BOT_TOKEN" "$$TELEGRAM_CHAT_ID" "$${INFLUX_URL:-http://$$MQTT_HOST:8181}" "$${INFLUX_DB:-gimbal}" > firmware/common/src/secrets.h
 
 BOARD ?= esp32:esp32:esp32
+# 921600 (the esp32 default) fails on many USB-serial boards/cables
+UPLOAD_SPEED ?= 115200
+libs: ## one-time: install Arduino libraries the firmware needs
+	arduino-cli lib install "Adafruit PWM Servo Driver Library" PubSubClient
+
 gimbal: firmware-secrets
 	arduino-cli compile --library firmware/common -b $(BOARD) firmware/gimbal
-	@[ -z "$(PORT)" ] || arduino-cli upload -p $(PORT) -b $(BOARD) firmware/gimbal   # make gimbal PORT=/dev/cu.usbserial-xxx
+	@[ -z "$(PORT)" ] || arduino-cli upload -p $(PORT) -b $(BOARD) --board-options UploadSpeed=$(UPLOAD_SPEED) firmware/gimbal   # make gimbal PORT=/dev/cu.usbserial-xxx
 
 gateway: firmware-secrets
 	arduino-cli compile --library firmware/common -b $(BOARD) firmware/gateway
-	@[ -z "$(PORT)" ] || arduino-cli upload -p $(PORT) -b $(BOARD) firmware/gateway
+	@[ -z "$(PORT)" ] || arduino-cli upload -p $(PORT) -b $(BOARD) --board-options UploadSpeed=$(UPLOAD_SPEED) firmware/gateway
 
 # start-backend:
   # Some code here

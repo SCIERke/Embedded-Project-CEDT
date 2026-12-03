@@ -1,0 +1,39 @@
+{
+  "title": "Gimbal",
+  "uid": "gimbal",
+  "schemaVersion": 39,
+  "refresh": "5s",
+  "time": { "from": "now-5m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Angles (deg)",
+      "datasource": { "type": "influxdb", "uid": "influx" },
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 12 },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, node, roll, pitch, yaw FROM gimbal WHERE $__timeFilter(time) ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Messages received (per node)",
+      "datasource": { "type": "influxdb", "uid": "influx" },
+      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT node, count(*) AS points FROM gimbal WHERE $__timeFilter(time) GROUP BY node"
+        }
+      ]
+    }
+  ]
+}

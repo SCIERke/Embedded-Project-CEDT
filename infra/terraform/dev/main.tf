@@ -1,7 +1,7 @@
 terraform {
   required_providers {
     google = {
-      source = "hashicorp/google"
+      source  = "hashicorp/google"
       version = "~> 8.11.0"
     }
   }
@@ -9,8 +9,8 @@ terraform {
 
 provider "google" {
   project = var.project_id
-  region = var.region
-  zone = var.zone
+  region  = var.region
+  zone    = var.zone
 }
 
 resource "google_compute_disk" "data_disk" {
@@ -25,10 +25,38 @@ resource "google_service_account" "default" {
   display_name = "db-instance"
 }
 
+# MQTT (ESP32s), InfluxDB write API (gateway), Grafana, backend UI.
+# ponytail: open to the world and unauthenticated; restrict source_ranges / add MQTT+Influx auth before a real deployment.
+resource "google_compute_firewall" "app" {
+  name    = "chicken-gimbal-app"
+  network = "default"
+  allow {
+    protocol = "tcp"
+    ports    = ["1883", "8181", "3000", "8000"]
+  }
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["chicken-gimbal"]
+}
+
 resource "google_compute_instance" "vm" {
   name         = "db-instance"
   machine_type = "e2-medium" # 2 vCPUs, 2GB RAM
-  zone         = var.zone # asia-southeast1-a (Singapore)
+  zone         = var.zone    # asia-southeast1-a (Singapore)
+  tags         = ["chicken-gimbal"]
+
+  metadata_startup_script = <<-EOT
+    #!/bin/bash
+    set -eux
+    mkdir -p /mnt/data
+    blkid /dev/disk/by-id/google-data || mkfs.ext4 -m 0 /dev/disk/by-id/google-data   # format only a blank disk
+    mountpoint -q /mnt/data || mount /dev/disk/by-id/google-data /mnt/data
+    command -v git || (apt-get update && apt-get install -y git)
+    command -v docker || curl -fsSL https://get.docker.com | sh   # includes the compose v2 plugin (apt docker-compose v1 lacks profiles)
+    [ -d /opt/app ] || git clone ${var.repo_url} /opt/app
+    cd /opt/app
+    printf "DATA_DIR=/mnt/data\nTRACKER_SOURCE=unused\n" > .env   # compose requires TRACKER_SOURCE even though the tracker profile is off
+    docker compose up -d --build sensor-db mqtt-broker grafana backend
+  EOT
 
   boot_disk {
     initialize_params {

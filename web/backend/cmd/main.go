@@ -40,6 +40,17 @@ func main() {
 	// 2. Initialize Telemetry Ingestion Service
 	ingestionSvc := telemetry.NewIngestionService(influxClient)
 
+	// MQTT connects in the background and keeps retrying, so the backend starts even if the broker is down.
+	data := newHub()
+	mq := connectMQTT(cfg, func(payload []byte) {
+		// The gateway already stores these in InfluxDB, so only update what the frontend reads.
+		if err := ingestionSvc.SetLatest(payload); err != nil {
+			slog.Warn("bad telemetry from MQTT", "error", err)
+			return
+		}
+		data.publish(payload)
+	})
+
 	// 3. HTTP Server Routing
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -49,12 +60,17 @@ func main() {
 	mux.HandleFunc("/api/v1/telemetry", ingestionSvc.HTTPHandler())
 	mux.HandleFunc("/api/v1/telemetry/latest", ingestionSvc.LatestHandler())
 
-	// Stubs for frontend controls
-	mux.HandleFunc("/api/v1/control/target", func(w http.ResponseWriter, r *http.Request) {
-		slog.Info("received target control update from frontend")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"status":"target_received"}`))
-	})
+	mux.HandleFunc("GET /api/v1/telemetry/stream", streamHandler(data))
+	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(cfg.CameraURL))
+	mux.HandleFunc("POST /api/v1/control/target", targetHandler(func(msg string) bool {
+		if !mq.IsConnectionOpen() {
+			return false
+		}
+		mq.Publish(cfg.TargetTopic, 0, false, msg)
+		return true
+	}))
+
+	// Stubs for frontend controls: they reply OK but nothing reaches the gimbal yet
 	mux.HandleFunc("/api/v1/control/pid", func(w http.ResponseWriter, r *http.Request) {
 		slog.Info("received PID update from frontend")
 		w.WriteHeader(http.StatusOK)
