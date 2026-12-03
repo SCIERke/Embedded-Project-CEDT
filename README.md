@@ -90,6 +90,8 @@ make gimbal BOARD=esp32:esp32:d1_uno32 PORT=/dev/cu.usbserial-1130
 | `POST /api/v1/control/pid` `{"kp","ki","kd"}` | Set gains (kp 0..5, ki and kd 0..0.5); lost on gimbal reboot |
 | `POST /api/v1/control/reset` | Zero the gimbal angles and targets |
 
+Telegram alerts (backend → `notify` → gateway): node offline after 5 s of silence and back online, stop/start sent, target acquired or lost (at most one per 30 s). Offline alerts can't be delivered while the gateway itself is down.
+
 ## (Production) Intialize Cloud Instance (Google Cloud) for Cloud Storage
 
 To use the cloud storage to keep the data, we already provided terraform command to initialize the compute engine in google cloud.

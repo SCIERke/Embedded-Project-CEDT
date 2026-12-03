@@ -11,7 +11,8 @@ import (
 	"github.com/SCIERke/Embedded-Project-CEDT/web/backend/internal/config"
 )
 
-func connectMQTT(cfg config.Config, subs map[string]func([]byte)) mqtt.Client {
+// newMQTT builds the client; call Connect once everything the handlers use is set up.
+func newMQTT(cfg config.Config, subs map[string]func([]byte)) mqtt.Client {
 	opts := mqtt.NewClientOptions().AddBroker(cfg.MQTTBroker).SetClientID(cfg.MQTTClientID).
 		SetUsername(cfg.MQTTUser).SetPassword(cfg.MQTTPassword).
 		SetAutoReconnect(true).SetConnectRetry(true).
@@ -23,9 +24,7 @@ func connectMQTT(cfg config.Config, subs map[string]func([]byte)) mqtt.Client {
 				}
 			}
 		})
-	c := mqtt.NewClient(opts)
-	c.Connect()
-	return c
+	return mqtt.NewClient(opts)
 }
 
 // streamHandler sends live node data as Server-Sent Events.

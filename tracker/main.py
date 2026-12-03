@@ -19,7 +19,7 @@ SOURCE = int(SOURCE) if SOURCE.isdigit() else SOURCE
 SHOW = os.getenv("SHOW", "1") == "1"
 MQTT_HOST = os.getenv("MQTT_HOST")
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", "gimbal/target")
-FRAME_TOPIC, SELECT_TOPIC = "camera/frame", "tracker/select"
+FRAME_TOPIC, SELECT_TOPIC, STATE_TOPIC = "camera/frame", "tracker/select", "tracker/state"
 FRAME_FPS, FRAME_WIDTH = 5, 640  # what the dashboard gets
 AIM_Y = 0.2
 
@@ -35,7 +35,7 @@ if MQTT_HOST:
 
 model = YOLO("yolo11n.pt")  # baked into the image / auto-downloads on first run
 
-lock, last_frame = Lock(), 0.0
+lock, last_frame, state = Lock(), 0.0, None
 for r in model.track(source=SOURCE, classes=[0], tracker="bytetrack.yaml", stream=True, show=SHOW, verbose=False):
     if r.boxes.id is None:
         ids, boxes = [], []
@@ -46,6 +46,9 @@ for r in model.track(source=SOURCE, classes=[0], tracker="bytetrack.yaml", strea
     while not commands.empty():
         lock.handle(commands.get(), ids, boxes, w, h)
     i = lock.update(ids, boxes)
+    if client and (lock.mode, lock.target) != state:  # the backend turns changes into alerts
+        state = (lock.mode, lock.target)
+        client.publish(STATE_TOPIC, json.dumps({"mode": lock.mode, "id": lock.target}))
 
     if i is not None:
         x, y, bw, bh = boxes[i]

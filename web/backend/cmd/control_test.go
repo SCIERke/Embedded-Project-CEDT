@@ -42,7 +42,12 @@ func TestStopAndStart(t *testing.T) {
 	}, 400, t)
 
 	off := sent{selectTopic, false, `{"mode":"off"}`} // stop also stops the tracker
-	want := []sent{{runTopic, true, `{"run":0}`}, off, {runTopic, true, `{"run":1}`}, {runTopic, true, `{"run":0}`}, off}
+	stopAlert, startAlert := sent{notifyTopic, false, "Gimbal STOP sent"}, sent{notifyTopic, false, "Gimbal start sent"}
+	want := []sent{
+		{runTopic, true, `{"run":0}`}, off, stopAlert,
+		{runTopic, true, `{"run":1}`}, startAlert,
+		{runTopic, true, `{"run":0}`}, off, stopAlert,
+	}
 	if len(log) != len(want) {
 		t.Fatalf("published %v", log)
 	}

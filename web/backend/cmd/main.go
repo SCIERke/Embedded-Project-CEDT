@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+
 	"github.com/SCIERke/Embedded-Project-CEDT/web/backend/internal/config"
 	"github.com/SCIERke/Embedded-Project-CEDT/web/backend/internal/storage"
 	"github.com/SCIERke/Embedded-Project-CEDT/web/backend/internal/telemetry"
@@ -40,11 +42,24 @@ func main() {
 	// 2. Initialize Telemetry Ingestion Service
 	ingestionSvc := telemetry.NewIngestionService(influxClient)
 
-	// MQTT connects in the background and keeps retrying, so the backend starts even if the broker is down.
+	var mq mqtt.Client
+	publish := func(topic string, retained bool, msg string) bool {
+		if !mq.IsConnectionOpen() {
+			return false
+		}
+		mq.Publish(topic, 1, retained, msg)
+		return true
+	}
+	// A goroutine because MQTT handlers must not publish inline.
+	mon := newMonitor(func(msg string) { go publish(notifyTopic, false, msg) })
+
 	data := newHub()
-	ingestionSvc.OnPayload = data.publish // live stream gets both MQTT and HTTP data
 	frames := &frameStore{}
-	mq := connectMQTT(cfg, map[string]func([]byte){
+	ingestionSvc.OnPayload = func(raw []byte) { // MQTT and HTTP data
+		mon.seen(raw, time.Now())
+		data.publish(raw)
+	}
+	mq = newMQTT(cfg, map[string]func([]byte){
 		cfg.MQTTTopic: func(payload []byte) {
 			// The gateway already stores these in InfluxDB, so only update what the frontend reads.
 			if err := ingestionSvc.SetLatest(payload); err != nil {
@@ -52,7 +67,11 @@ func main() {
 			}
 		},
 		frameTopic: frames.set,
+		stateTopic: func(payload []byte) { mon.tracker(payload, time.Now()) },
 	})
+	// MQTT connects in the background and keeps retrying, so the backend starts even if the broker is down.
+	mq.Connect()
+	go mon.run(context.Background())
 
 	// 3. HTTP Server Routing
 	mux := http.NewServeMux()
@@ -65,13 +84,6 @@ func main() {
 
 	mux.HandleFunc("GET /api/v1/telemetry/stream", streamHandler(data))
 	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(frames, cfg.CameraURL))
-	publish := func(topic string, retained bool, msg string) bool {
-		if !mq.IsConnectionOpen() {
-			return false
-		}
-		mq.Publish(topic, 1, retained, msg)
-		return true
-	}
 	mux.HandleFunc("POST /api/v1/control/target", targetHandler(publish, cfg.TargetTopic, frames))
 	mux.HandleFunc("POST /api/v1/control/tracking", trackingHandler(publish))
 	mux.HandleFunc("POST /api/v1/control/stop", runHandler(publish, false))
