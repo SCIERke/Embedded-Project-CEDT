@@ -4,11 +4,18 @@ ZONE    ?= asia-southeast1-a
 TF      := terraform -chdir=infra/terraform/dev
 TFVARS  := -var project_id=$(PROJECT) -var zone=$(ZONE)
 
-.PHONY: libs check-env tf-plan tf-apply tf-destroy firmware-secrets gimbal gateway tracker-dev
+.PHONY: dev mqtt libs check-env tf-plan tf-apply tf-destroy firmware-secrets gimbal gateway tracker-dev
 
 # ---- Development Commands ----
 dev: ## frontend :3000, backend API :8000, Grafana :3001 (dashboard "Gimbal"), InfluxDB :8181, MQTT :1883
 	docker compose up -d --build sensor-db mqtt-broker grafana backend frontend
+	@echo "Dashboard http://localhost:3000   Grafana http://localhost:3001   API :8000"
+	@echo "MQTT traffic below. Ctrl+C stops watching; the containers keep running (stop: docker compose down)"
+	@$(MAKE) --no-print-directory mqtt
+
+# Live MQTT messages: time, topic, payload (camera JPEGs are left out). Also usable on its own: make mqtt
+mqtt:
+	docker compose exec mqtt-broker mosquitto_sub -t '#' -T camera/frame -F '%I  %t  %p'
 
 # Tracker dev mode: laptop webcam, runs on the host (Docker on macOS can't reach the camera).
 # Starts the MQTT broker, then tracks and publishes to it. make tracker-dev SOURCE=1 for another camera, or a video file.
