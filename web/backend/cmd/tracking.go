@@ -1,0 +1,80 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const (
+	frameTopic  = "camera/frame"   // annotated JPEGs from the tracker
+	selectTopic = "tracker/select" // {"x","y"} click or {"mode":"auto"|"off"}
+	frameMaxAge = 3 * time.Second  // older than this: the tracker is not running
+)
+
+type frameStore struct {
+	mu  sync.Mutex
+	jpg []byte
+	at  time.Time
+}
+
+func (f *frameStore) set(jpg []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jpg, f.at = bytes.Clone(jpg), time.Now()
+}
+
+// fresh returns the latest tracker frame, if there is a recent one.
+func (f *frameStore) fresh() ([]byte, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.jpg, len(f.jpg) > 0 && time.Since(f.at) < frameMaxAge
+}
+
+// snapshotHandler serves the tracker's latest frame, or else one JPEG from the camera node.
+// (The camera node can't answer while the tracker is reading its stream.)
+func snapshotHandler(frames *frameStore, cameraURL string) http.HandlerFunc {
+	cam := http.Client{Timeout: 3 * time.Second}
+	return func(w http.ResponseWriter, r *http.Request) {
+		send := func(body io.Reader) {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = io.Copy(w, body)
+		}
+		if jpg, ok := frames.fresh(); ok {
+			send(bytes.NewReader(jpg))
+			return
+		}
+		if cameraURL == "" {
+			http.Error(w, "no tracker frames and SERVER_CAMERA_URL not set", http.StatusServiceUnavailable)
+			return
+		}
+		resp, err := cam.Get(cameraURL + "/capture")
+		if err != nil {
+			http.Error(w, "camera unavailable", http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			http.Error(w, "camera unavailable", http.StatusBadGateway)
+			return
+		}
+		send(resp.Body)
+	}
+}
+
+// trackingHandler turns the tracker's automatic following on or off.
+func trackingHandler(pub publishFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Mode string }
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in)
+		if err != nil || (in.Mode != "auto" && in.Mode != "off") {
+			http.Error(w, `want {"mode":"auto"|"off"}`, http.StatusBadRequest)
+			return
+		}
+		reply(w, pub(selectTopic, false, `{"mode":"`+in.Mode+`"}`))
+	}
+}
