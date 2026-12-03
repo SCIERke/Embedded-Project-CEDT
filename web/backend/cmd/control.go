@@ -19,7 +19,8 @@ func setRun(pub publishFunc, run bool) bool {
 	if run {
 		return pub(runTopic, true, `{"run":1}`)
 	}
-	return pub(runTopic, true, `{"run":0}`)
+	stopped := pub(runTopic, true, `{"run":0}`)
+	return pub(selectTopic, false, `{"mode":"off"}`) && stopped
 }
 
 // reply says the command was sent. The gimbal confirms through "run" in its telemetry.

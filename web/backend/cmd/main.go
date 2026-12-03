@@ -43,11 +43,15 @@ func main() {
 	// MQTT connects in the background and keeps retrying, so the backend starts even if the broker is down.
 	data := newHub()
 	ingestionSvc.OnPayload = data.publish // live stream gets both MQTT and HTTP data
-	mq := connectMQTT(cfg, func(payload []byte) {
-		// The gateway already stores these in InfluxDB, so only update what the frontend reads.
-		if err := ingestionSvc.SetLatest(payload); err != nil {
-			slog.Warn("bad telemetry from MQTT", "error", err)
-		}
+	frames := &frameStore{}
+	mq := connectMQTT(cfg, map[string]func([]byte){
+		cfg.MQTTTopic: func(payload []byte) {
+			// The gateway already stores these in InfluxDB, so only update what the frontend reads.
+			if err := ingestionSvc.SetLatest(payload); err != nil {
+				slog.Warn("bad telemetry from MQTT", "error", err)
+			}
+		},
+		frameTopic: frames.set,
 	})
 
 	// 3. HTTP Server Routing
@@ -60,7 +64,7 @@ func main() {
 	mux.HandleFunc("/api/v1/telemetry/latest", ingestionSvc.LatestHandler())
 
 	mux.HandleFunc("GET /api/v1/telemetry/stream", streamHandler(data))
-	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(cfg.CameraURL))
+	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(frames, cfg.CameraURL))
 	publish := func(topic string, retained bool, msg string) bool {
 		if !mq.IsConnectionOpen() {
 			return false
@@ -68,9 +72,8 @@ func main() {
 		mq.Publish(topic, 1, retained, msg)
 		return true
 	}
-	mux.HandleFunc("POST /api/v1/control/target", targetHandler(func(msg string) bool {
-		return publish(cfg.TargetTopic, false, msg)
-	}))
+	mux.HandleFunc("POST /api/v1/control/target", targetHandler(publish, cfg.TargetTopic, frames))
+	mux.HandleFunc("POST /api/v1/control/tracking", trackingHandler(publish))
 	mux.HandleFunc("POST /api/v1/control/stop", runHandler(publish, false))
 	mux.HandleFunc("POST /api/v1/control/start", runHandler(publish, true))
 	mux.HandleFunc("POST /api/v1/control/pid", pidHandler(publish))
