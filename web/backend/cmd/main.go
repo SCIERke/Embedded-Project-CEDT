@@ -77,10 +77,7 @@ func main() {
 
 	mux.HandleFunc("POST /api/v1/control/reset", resetHandler(publish))
 
-	server := &http.Server{
-		Addr:    cfg.Listen,
-		Handler: mux,
-	}
+	server := newServer(cfg.Listen, mux)
 
 	// 4. Start HTTP Server in background
 	go func() {
