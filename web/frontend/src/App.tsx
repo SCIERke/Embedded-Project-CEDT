@@ -1,172 +1,22 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import { AttitudeIndicator } from './components/AttitudeIndicator';
 import { CameraView } from './components/CameraView';
 import { TelemetryCharts } from './components/TelemetryCharts';
-import type { TelemetryPoint } from './components/TelemetryCharts';
 import { ControlPanel } from './components/ControlPanel';
+import { useTelemetryStream } from './hooks/useTelemetryStream';
+import { sendTarget } from './services/controlApi';
+import { STALE_AFTER_MS, type NodeState } from './types/telemetry';
 import { Radio, Wifi, AlertCircle, Cpu } from 'lucide-react';
 
-const STALE_AFTER_MS = 2000;
-const MAX_HISTORY = 30;
-
-interface RawTelemetry {
-  node_id?: string;
-  node?: string;
-  seq?: number;
-  roll?: number;
-  pitch?: number;
-  yaw?: number;
-  sr?: number;
-  sp?: number;
-  sy?: number;
-  temp?: number;
-  orientation?: {
-    roll?: number;
-    pitch?: number;
-    yaw?: number;
-  };
-}
-
-interface NodeState {
-  id: string;
-  seq?: number;
-  roll: number;
-  pitch: number;
-  yaw: number;
-  sr?: number;
-  sp?: number;
-  sy?: number;
-  lastSeen: number;
-  history: TelemetryPoint[];
-}
-
-function parseTelemetry(raw: RawTelemetry): {
-  id: string;
-  seq?: number;
-  roll: number;
-  pitch: number;
-  yaw: number;
-  sr?: number;
-  sp?: number;
-  sy?: number;
-  temp: number;
-} {
-  const id = raw.node_id || raw.node || 'unknown';
-  const roll = raw.roll ?? raw.orientation?.roll ?? 0;
-  const pitch = raw.pitch ?? raw.orientation?.pitch ?? 0;
-  const yaw = raw.yaw ?? raw.orientation?.yaw ?? 0;
-  return {
-    id,
-    seq: raw.seq,
-    roll,
-    pitch,
-    yaw,
-    sr: raw.sr,
-    sp: raw.sp,
-    sy: raw.sy,
-    temp: raw.temp ?? 25,
-  };
-}
-
 export function App() {
-  const [nodes, setNodes] = useState<Record<string, NodeState>>({});
+  const { nodes, streamConnected, now } = useTelemetryStream();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [streamConnected, setStreamConnected] = useState<boolean>(false);
-  const [now, setNow] = useState<number>(() => Date.now());
   const [controlError, setControlError] = useState<string | null>(null);
-
-  const ingestMessage = useCallback((raw: RawTelemetry) => {
-    const parsed = parseTelemetry(raw);
-    const ts = Date.now();
-    const timeStr = new Date(ts).toLocaleTimeString();
-
-    setNodes((prev) => {
-      const existing = prev[parsed.id];
-      const point: TelemetryPoint = {
-        time: timeStr,
-        roll: Number(parsed.roll.toFixed(1)),
-        pitch: Number(parsed.pitch.toFixed(1)),
-        yaw: Number(parsed.yaw.toFixed(1)),
-        temp: parsed.temp,
-      };
-      const history = [...(existing?.history ?? []), point].slice(-MAX_HISTORY);
-      return {
-        ...prev,
-        [parsed.id]: {
-          id: parsed.id,
-          seq: parsed.seq,
-          roll: parsed.roll,
-          pitch: parsed.pitch,
-          yaw: parsed.yaw,
-          sr: parsed.sr,
-          sp: parsed.sp,
-          sy: parsed.sy,
-          lastSeen: ts,
-          history,
-        },
-      };
-    });
-
-    setSelectedNodeId((prev) => prev ?? parsed.id);
-    setNow(ts);
-  }, []);
-
-  // Periodic tick to detect stale nodes (>2s without a message)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 500);
-    return () => clearInterval(timer);
-  }, []);
-
-  // Connect to live Server-Sent Events stream (and seed from /latest once)
-  useEffect(() => {
-    let active = true;
-
-    fetch('/api/v1/telemetry/latest')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((pt) => {
-        if (active && pt) ingestMessage(pt);
-      })
-      .catch(() => {});
-
-    const es = new EventSource('/api/v1/telemetry/stream');
-
-    es.onopen = () => {
-      if (active) setStreamConnected(true);
-    };
-
-    es.onmessage = (event) => {
-      if (!active) return;
-      setStreamConnected(true);
-      try {
-        const pt = JSON.parse(event.data) as RawTelemetry;
-        ingestMessage(pt);
-      } catch {
-        // ignore malformed frames
-      }
-    };
-
-    es.onerror = () => {
-      if (active) setStreamConnected(false);
-    };
-
-    return () => {
-      active = false;
-      es.close();
-    };
-  }, [ingestMessage]);
 
   const handleTargetClick = async (ex: number, ey: number) => {
     setControlError(null);
     try {
-      const res = await fetch('/api/v1/control/target', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ex, ey }),
-      });
-      if (!res.ok) {
-        const msg = (await res.text()).trim() || `HTTP ${res.status}`;
-        setControlError(`Aim target failed: ${msg}`);
-      }
+      await sendTarget(ex, ey);
     } catch (err) {
       setControlError(
         `Aim target failed: ${err instanceof Error ? err.message : 'Network error'}`,
@@ -182,22 +32,13 @@ export function App() {
   const onlineCount = nodeIds.filter((id) => isNodeOnline(nodes[id])).length;
   const activeStale = activeNode ? !isNodeOnline(activeNode) : true;
 
-  let statusLabel = 'WAITING TELEMETRY';
-  let statusColor = 'text-slate-400';
-  let iconColor = 'text-slate-500';
-  if (!streamConnected) {
-    statusLabel = 'STREAM DISCONNECTED';
-    statusColor = 'text-rose-400';
-    iconColor = 'text-rose-400';
-  } else if (onlineCount > 0) {
-    statusLabel = `ONLINE (${onlineCount}/${nodeIds.length})`;
-    statusColor = 'text-emerald-400';
-    iconColor = 'text-emerald-400';
-  } else if (nodeIds.length > 0) {
-    statusLabel = 'ALL NODES OFFLINE';
-    statusColor = 'text-amber-400';
-    iconColor = 'text-amber-400';
-  }
+  const statusState = !streamConnected
+    ? 'disconnected'
+    : onlineCount > 0
+      ? 'online'
+      : nodeIds.length > 0
+        ? 'offline'
+        : 'waiting';
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col p-3 sm:p-4 md:p-8 overflow-x-hidden">
@@ -222,8 +63,36 @@ export function App() {
 
         <div className="flex flex-wrap items-center gap-3 text-xs font-mono w-full md:w-auto justify-between md:justify-end">
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
-            <Wifi className={`w-3.5 h-3.5 ${iconColor}`} />
-            <span className={statusColor}>{statusLabel}</span>
+            <Wifi
+              className={`w-3.5 h-3.5 ${
+                statusState === 'online'
+                  ? 'text-emerald-400'
+                  : statusState === 'disconnected'
+                    ? 'text-rose-400'
+                    : statusState === 'offline'
+                      ? 'text-amber-400'
+                      : 'text-slate-500'
+              }`}
+            />
+            <span
+              className={
+                statusState === 'online'
+                  ? 'text-emerald-400'
+                  : statusState === 'disconnected'
+                    ? 'text-rose-400'
+                    : statusState === 'offline'
+                      ? 'text-amber-400'
+                      : 'text-slate-400'
+              }
+            >
+              {statusState === 'online'
+                ? `ONLINE (${onlineCount}/${nodeIds.length})`
+                : statusState === 'disconnected'
+                  ? 'STREAM DISCONNECTED'
+                  : statusState === 'offline'
+                    ? 'ALL NODES OFFLINE'
+                    : 'WAITING TELEMETRY'}
+            </span>
           </div>
           {activeNode && (
             <div className="text-slate-500">

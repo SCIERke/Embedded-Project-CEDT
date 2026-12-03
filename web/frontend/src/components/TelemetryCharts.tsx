@@ -2,13 +2,7 @@ import React from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { Activity } from 'lucide-react';
 
-export interface TelemetryPoint {
-  time: string;
-  roll: number;
-  pitch: number;
-  yaw: number;
-  temp: number;
-}
+import type { TelemetryPoint } from '../types/telemetry';
 
 interface Props {
   data: TelemetryPoint[];
