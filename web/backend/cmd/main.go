@@ -82,10 +82,7 @@ func main() {
 		_, _ = w.Write([]byte(`{"status":"zeroed"}`))
 	})
 
-	server := &http.Server{
-		Addr:    cfg.Listen,
-		Handler: mux,
-	}
+	server := newServer(cfg.Listen, mux)
 
 	// 4. Start HTTP Server in background
 	go func() {
