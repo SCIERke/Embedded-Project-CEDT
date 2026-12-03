@@ -75,8 +75,9 @@ make gimbal BOARD=esp32:esp32:d1_uno32 PORT=/dev/cu.usbserial-1130
 
 
 - Grafana dashboard: <http://localhost:3000> (dashboard "Gimbal")
-- Click-to-track page: <http://localhost:8000> (snapshot from the camera node, click sends `{"ex","ey"}` to `gimbal/target`)
-- Data flow: gimbal publishes `nodes/n1/data` → gateway (`nodes/+/data`) → InfluxDB `gimbal` db → Grafana
+- Web page (`web/frontend`): <http://localhost:8000> shows live IMU and servo angles, plus click-to-track (snapshot from the camera node, click sends `{"ex","ey"}` to `gimbal/target`)
+- Data flow: gimbal publishes `nodes/n1/data` → gateway (`nodes/+/data`) → InfluxDB `gimbal` db → Grafana, and gateway → `gateway/data` → backend `/events` (SSE) → web page
+- Message: `{"node":"n1","seq":1,"roll":0,"pitch":0,"yaw":0,"sr":90,"sp":90,"sy":90}` (`sr`/`sp`/`sy` = commanded servo angles, deg)
 
 ## (Production) Intialize Cloud Instance (Google Cloud) for Cloud Storage
 

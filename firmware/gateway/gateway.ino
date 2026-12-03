@@ -9,7 +9,8 @@
 #define NOTIFY_TOPIC "notify"     // anything published here (plain text) is forwarded to Telegram
 #define NOTIFY_MIN_MS 3000        // Telegram allows ~1 msg/s per chat; stay well under it
 #define NOTIFY_MAX_LEN 200
-#define DATA_TOPIC "nodes/+/data"   // {"node","seq","roll","pitch","yaw"}; node id is taken from the topic
+#define DATA_TOPIC "nodes/+/data"   // {"node","seq","roll","pitch","yaw","sr","sp","sy"}; node id is taken from the topic
+#define FORWARD_TOPIC "gateway/data"  // valid node messages, republished for the web backend
 #define FLUSH_MS 1000
 #define BATCH_MAX 2000              // bytes of line protocol; beyond this new points are dropped
 
@@ -51,24 +52,26 @@ bool influxWrite(const String &lines) {
   return code == 204;
 }
 
-void onData(const char *topic, const char *json) {
+bool onData(const char *topic, const char *json) {
   const char *s = strchr(topic, '/');
   const char *e = s ? strchr(++s, '/') : nullptr;
-  float roll, pitch, yaw, seq;
+  float roll, pitch, yaw, sr, sp, sy, seq;
   if (!e || !jsonNum(json, "\"roll\"", roll) || !jsonNum(json, "\"pitch\"", pitch) ||
-      !jsonNum(json, "\"yaw\"", yaw) || !jsonNum(json, "\"seq\"", seq)) return;
-  char line[128];   // no timestamp: InfluxDB stamps it on arrival
-  snprintf(line, sizeof line, "gimbal,node=%.*s roll=%.2f,pitch=%.2f,yaw=%.2f,seq=%ui\n", (int)(e - s), s, roll, pitch, yaw, (unsigned)seq);
+      !jsonNum(json, "\"yaw\"", yaw) || !jsonNum(json, "\"sr\"", sr) || !jsonNum(json, "\"sp\"", sp) ||
+      !jsonNum(json, "\"sy\"", sy) || !jsonNum(json, "\"seq\"", seq)) return false;
+  char line[192];   // no timestamp: InfluxDB stamps it on arrival
+  snprintf(line, sizeof line, "gimbal,node=%.*s roll=%.2f,pitch=%.2f,yaw=%.2f,sr=%.2f,sp=%.2f,sy=%.2f,seq=%ui\n", (int)(e - s), s, roll, pitch, yaw, sr, sp, sy, (unsigned)seq);
   if (batch.length() + strlen(line) < BATCH_MAX) batch += line;
+  return true;
 }
 
 void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
   if (strcmp(topic, NOTIFY_TOPIC) != 0) {
-    char buf[128];
+    char buf[192];
     len = min(len, (unsigned int)sizeof(buf) - 1);
     memcpy(buf, payload, len);
     buf[len] = 0;
-    onData(topic, buf);
+    if (onData(topic, buf)) mqttPublish(FORWARD_TOPIC, buf);   // topic is invalid after publishing (shared buffer)
     return;
   }
   pending = "";

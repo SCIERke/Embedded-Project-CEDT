@@ -14,7 +14,8 @@ type Config struct {
 
 	MQTTURL     string `env:"SERVER_MQTT_URL" envDefault:"tcp://localhost:1883"`
 	TargetTopic string `env:"SERVER_TARGET_TOPIC" envDefault:"gimbal/target"` // the gimbal's cmd topic
-	CameraURL   string `env:"SERVER_CAMERA_URL"`                              // e.g. http://<esp32-cam-ip>:81 (serves /capture)
+	StaticDir   string `env:"SERVER_STATIC_DIR" envDefault:"../frontend"`
+	CameraURL   string `env:"SERVER_CAMERA_URL"` // e.g. http://<esp32-cam-ip>:81 (serves /capture)
 }
 
 func Load() (Config, error) {

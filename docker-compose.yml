@@ -42,6 +42,9 @@ services:
       SERVER_MQTT_URL: tcp://mqtt-broker:1883
       SERVER_TARGET_TOPIC: ${TRACKER_MQTT_TOPIC:-gimbal/target}
       SERVER_CAMERA_URL: ${SERVER_CAMERA_URL:-}
+      SERVER_STATIC_DIR: /frontend
+    volumes:
+      - ./web/frontend:/frontend:ro
 
   # opt-in: docker compose --profile tracker up --build
   tracker:
