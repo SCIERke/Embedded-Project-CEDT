@@ -42,13 +42,12 @@ func main() {
 
 	// MQTT connects in the background and keeps retrying, so the backend starts even if the broker is down.
 	data := newHub()
+	ingestionSvc.OnPayload = data.publish // live stream gets both MQTT and HTTP data
 	mq := connectMQTT(cfg, func(payload []byte) {
 		// The gateway already stores these in InfluxDB, so only update what the frontend reads.
 		if err := ingestionSvc.SetLatest(payload); err != nil {
 			slog.Warn("bad telemetry from MQTT", "error", err)
-			return
 		}
-		data.publish(payload)
 	})
 
 	// 3. HTTP Server Routing
