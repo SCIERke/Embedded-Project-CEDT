@@ -1,5 +1,6 @@
 """Run: python3 test_lock.py"""
-from lock import LOST_FRAMES, Lock, pick
+from config import LOST_FRAMES
+from lock import Lock, pick
 
 ids, boxes = [1, 2], [(50, 50, 100, 100), (60, 60, 20, 20)]  # person 2 stands inside person 1's box
 assert pick(ids, boxes, 60, 60) == 2
