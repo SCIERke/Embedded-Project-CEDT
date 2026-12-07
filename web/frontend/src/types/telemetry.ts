@@ -25,6 +25,8 @@ export interface RawTelemetry {
   ki?: number;
   kd?: number;
   imu?: number;
+  jx?: number;
+  jy?: number;
   temp?: number;
   orientation?: {
     roll?: number;
@@ -48,6 +50,8 @@ export interface NodeState {
   ki?: number;
   kd?: number;
   imu?: number;
+  jx?: number;
+  jy?: number;
   lastSeen: number;
   history: TelemetryPoint[];
 }
@@ -72,6 +76,8 @@ export function parseTelemetry(raw: RawTelemetry) {
     ki: raw.ki,
     kd: raw.kd,
     imu: raw.imu,
+    jx: raw.jx,
+    jy: raw.jy,
     temp: raw.temp ?? 25,
   };
 }

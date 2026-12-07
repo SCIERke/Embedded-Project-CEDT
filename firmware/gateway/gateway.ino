@@ -92,15 +92,18 @@ bool onData(const char *topic, const char *json) {
   if (!e || !jsonNum(json, "\"roll\"", roll) || !jsonNum(json, "\"pitch\"", pitch) ||
       !jsonNum(json, "\"yaw\"", yaw) || !jsonNum(json, "\"sr\"", sr) || !jsonNum(json, "\"sp\"", sp) ||
       !jsonNum(json, "\"sy\"", sy) || !jsonNum(json, "\"seq\"", seq)) return false;
-  char line[192];   // no timestamp: InfluxDB stamps it on arrival
-  snprintf(line, sizeof line, "gimbal,node=%.*s roll=%.2f,pitch=%.2f,yaw=%.2f,sr=%.2f,sp=%.2f,sy=%.2f,seq=%ui\n", (int)(e - s), s, roll, pitch, yaw, sr, sp, sy, (unsigned)seq);
+  char joy[32] = "";   // only nodes with a joystick send these
+  float jx, jy;
+  if (jsonNum(json, "\"jx\"", jx) && jsonNum(json, "\"jy\"", jy)) snprintf(joy, sizeof joy, ",jx=%di,jy=%di", (int)jx, (int)jy);
+  char line[224];   // no timestamp: InfluxDB stamps it on arrival
+  snprintf(line, sizeof line, "gimbal,node=%.*s roll=%.2f,pitch=%.2f,yaw=%.2f,sr=%.2f,sp=%.2f,sy=%.2f,seq=%ui%s\n", (int)(e - s), s, roll, pitch, yaw, sr, sp, sy, (unsigned)seq, joy);
   if (batch.length() + strlen(line) < BATCH_MAX) batch += line;
   return true;
 }
 
 void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
   if (strcmp(topic, NOTIFY_TOPIC) != 0) {
-    char buf[192];
+    char buf[256];
     len = min(len, (unsigned int)sizeof(buf) - 1);
     memcpy(buf, payload, len);
     buf[len] = 0;

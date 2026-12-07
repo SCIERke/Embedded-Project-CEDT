@@ -7,7 +7,8 @@ export const ControlPanel: React.FC<{
   track?: number;
   run?: number;
   gimbalGains?: { kp?: number; ki?: number; kd?: number }; // as the gimbal reports them
-}> = ({ track, run, gimbalGains }) => {
+  joy?: { jx?: number; jy?: number; sp?: number; sy?: number }; // stick position (%) and servo angles
+}> = ({ track, run, gimbalGains, joy }) => {
   const [error, setError] = useState('');
   // The sliders start at the firmware defaults; the line under the button shows what the gimbal really uses.
   const [gains, setGains] = useState({ kp: 0.4, ki: 0.5, kd: 0.02 });
@@ -21,7 +22,7 @@ export const ControlPanel: React.FC<{
     sendCommand(name).catch((e: Error) => setError(e.message));
   };
   const stopped = run === 0; // what the gimbal itself reports
-  const choose = (mode: 'auto' | 'off') => {
+  const choose = (mode: 'auto' | 'off' | 'joystick') => {
     setError('');
     setTracking(mode).catch((e: Error) => setError(e.message));
   };
@@ -37,8 +38,8 @@ export const ControlPanel: React.FC<{
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 mb-3">
-          {([['off', 'PID Stabilize', 0], ['auto', 'Track Person', 1]] as const).map(([mode, label, value]) => (
+        <div className="grid grid-cols-3 gap-2 mb-3">
+          {([['off', 'PID Stabilize', 0], ['auto', 'Track Person', 1], ['joystick', 'Joystick', 2]] as const).map(([mode, label, value]) => (
             <button
               key={mode}
               type="button"
@@ -55,6 +56,23 @@ export const ControlPanel: React.FC<{
           ))}
         </div>
         {error && <p className="text-[11px] font-mono text-rose-400 mb-3">{error}</p>}
+
+        <div className="flex items-center gap-3 mb-3 text-xs font-mono text-slate-300">
+          <div className="relative w-20 h-20 shrink-0 rounded-full border border-slate-700 bg-slate-800">
+            {joy?.jx !== undefined && joy.jy !== undefined && (
+              <span
+                className="absolute w-3 h-3 -ml-1.5 -mt-1.5 rounded-full bg-purple-400"
+                style={{ left: `${50 + joy.jx * 0.4}%`, top: `${50 - joy.jy * 0.4}%` }}
+              />
+            )}
+          </div>
+          <div className="space-y-1">
+            <p>{joy?.jx !== undefined ? `Stick X ${joy.jx}% · Y ${joy.jy}%` : 'Joystick: no data'}</p>
+            <p>Base (yaw): {joy?.sy !== undefined ? `${joy.sy.toFixed(0)}°` : '—'}</p>
+            <p>Tilt (pitch): {joy?.sp !== undefined ? `${joy.sp.toFixed(0)}°` : '—'}</p>
+            {track !== 2 && <p className="text-slate-500">Press Joystick to steer</p>}
+          </div>
+        </div>
 
         <div className="space-y-3">
           {([['kp', 'Proportional (Kp)', 5, 0.05], ['ki', 'Integral (Ki)', 0.5, 0.005], ['kd', 'Derivative (Kd)', 0.5, 0.005]] as const).map(

@@ -114,20 +114,21 @@ func cameraStreamHandler(frames *frameStore, maxGap time.Duration) http.HandlerF
 	}
 }
 
-// trackingHandler turns the tracker's automatic following on or off.
+// trackingHandler picks the gimbal's mode: "off" = stabilise, "auto" = follow a person, "joystick" = manual.
 func trackingHandler(pub publishFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Mode string }
 		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in)
-		if err != nil || (in.Mode != "auto" && in.Mode != "off") {
-			http.Error(w, `want {"mode":"auto"|"off"}`, http.StatusBadRequest)
+		track, ok := map[string]string{"off": "0", "auto": "1", "joystick": "2"}[in.Mode]
+		if err != nil || !ok {
+			http.Error(w, `want {"mode":"auto"|"off"|"joystick"}`, http.StatusBadRequest)
 			return
 		}
-		// retained, so a rebooted gimbal stays in the chosen mode
-		track := `{"track":0}`
+		follow := "off" // the tracker only follows in "auto"
 		if in.Mode == "auto" {
-			track = `{"track":1}`
+			follow = "auto"
 		}
-		reply(w, pub(modeTopic, true, track) && pub(selectTopic, false, `{"mode":"`+in.Mode+`"}`))
+		// retained, so a rebooted gimbal stays in the chosen mode
+		reply(w, pub(modeTopic, true, `{"track":`+track+`}`) && pub(selectTopic, false, `{"mode":"`+follow+`"}`))
 	}
 }

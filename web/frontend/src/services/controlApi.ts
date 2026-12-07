@@ -14,8 +14,8 @@ export async function sendTarget(ex: number, ey: number): Promise<void> {
   }
 }
 
-/** 'auto' = the camera drives the gimbal, 'off' = IMU stabilisation only. */
-export async function setTracking(mode: 'auto' | 'off'): Promise<void> {
+/** 'auto' = the camera drives the gimbal, 'off' = IMU stabilisation only, 'joystick' = manual. */
+export async function setTracking(mode: 'auto' | 'off' | 'joystick'): Promise<void> {
   const res = await fetch('/api/v1/control/tracking', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
