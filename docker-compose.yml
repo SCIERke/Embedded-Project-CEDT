@@ -53,6 +53,8 @@ services:
       NAVY_AGENT_API_KEY: ${NAVY_AGENT_API_KEY:-}
       SERVER_TARGET_TOPIC: ${TRACKER_MQTT_TOPIC:-gimbal/target}
       SERVER_CAMERA_URL: ${SERVER_CAMERA_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
 
   frontend:
     build: ./web/frontend

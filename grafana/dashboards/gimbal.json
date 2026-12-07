@@ -3,14 +3,25 @@
   "uid": "gimbal",
   "schemaVersion": 39,
   "refresh": "5s",
-  "time": { "from": "now-5m", "to": "now" },
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
   "panels": [
     {
       "id": 1,
       "type": "timeseries",
       "title": "Angles (deg)",
-      "datasource": { "type": "influxdb", "uid": "influx" },
-      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 12 },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 12
+      },
       "targets": [
         {
           "refId": "A",
@@ -24,14 +35,137 @@
       "id": 2,
       "type": "stat",
       "title": "Messages received (per node)",
-      "datasource": { "type": "influxdb", "uid": "influx" },
-      "gridPos": { "x": 0, "y": 12, "w": 24, "h": 5 },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 5
+      },
       "targets": [
         {
           "refId": "A",
           "rawQuery": true,
           "format": "table",
           "rawSql": "SELECT node, count(*) AS points FROM gimbal WHERE $__timeFilter(time) GROUP BY node"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Servo commands (deg)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, node, sr, sp, sy FROM gimbal WHERE $__timeFilter(time) ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Temperature (C) and humidity (%RH), DHT11",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, temp, hum FROM env WHERE $__timeFilter(time) ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Water sensor (raw 0-4095)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influx"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, water FROM env WHERE $__timeFilter(time) ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Claps heard (LM393)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS claps FROM sound WHERE $__timeFilter(time)"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Loudness, LM393 AO (raw 0-4095)",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influx"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT time, mic FROM env WHERE $__timeFilter(time) ORDER BY time"
         }
       ]
     }

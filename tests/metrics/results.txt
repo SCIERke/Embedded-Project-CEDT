@@ -1,0 +1,4 @@
+run 1: delivery_pct=100.0  latency_ms=301.6  uptime_pct=76.3  sent=288.0  delivered=288.0
+run 2: delivery_pct=99.7  latency_ms=216.0  uptime_pct=76.3  sent=294.0  delivered=293.0
+run 3: delivery_pct=100.0  latency_ms=225.7  uptime_pct=50.8  sent=241.0  delivered=241.0
+run 4: delivery_pct=100.0  latency_ms=354.6  uptime_pct=91.5  sent=314.0  delivered=314.0

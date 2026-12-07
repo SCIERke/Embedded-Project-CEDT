@@ -55,6 +55,7 @@ func main() {
 
 	data := newHub()
 	frames := &frameStore{}
+	claps := &clapLog{}
 	ingestionSvc.OnPayload = func(raw []byte) { // MQTT and HTTP data
 		mon.seen(raw, time.Now())
 		data.publish(raw)
@@ -67,6 +68,22 @@ func main() {
 			}
 		},
 		frameTopic: frames.set,
+		envTopic:   func(payload []byte) { claps.setEnv(payload, time.Now()) },
+		micTopic:   func(payload []byte) { claps.setMic(payload, time.Now()) },
+		clapTopic: func([]byte) {
+			claps.add(time.Now())
+			go func() { // MQTT handlers must not block
+				jpg, err := photo(frames, cfg.CameraURL)
+				if err == nil {
+					err = sendPhoto(telegramAPI, cfg.TelegramToken, cfg.TelegramChat, jpg)
+				}
+				if err != nil {
+					slog.Warn("clap photo not sent", "error", err)
+				} else {
+					slog.Info("clap photo sent")
+				}
+			}()
+		},
 		stateTopic: func(payload []byte) { mon.tracker(payload, time.Now()) },
 	})
 	// MQTT connects in the background and keeps retrying, so the backend starts even if the broker is down.
@@ -83,6 +100,7 @@ func main() {
 	mux.HandleFunc("/api/v1/telemetry/latest", ingestionSvc.LatestHandler())
 
 	mux.HandleFunc("GET /api/v1/telemetry/stream", streamHandler(data))
+	mux.Handle("GET /api/v1/sound", claps)
 	mux.HandleFunc("GET /api/v1/camera/snapshot", snapshotHandler(frames, cfg.CameraURL))
 	mux.HandleFunc("GET /api/v1/camera/stream", cameraStreamHandler(frames, frameMaxAge))
 	mux.HandleFunc("POST /api/v1/control/target", targetHandler(publish, cfg.TargetTopic, frames))

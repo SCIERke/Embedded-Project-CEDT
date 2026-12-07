@@ -17,15 +17,21 @@
 #define PUBLISH_MS 200
 
 // ---- Tuning knobs ----
-// PCA9685 channel per axis, mechanical direction (+1/-1), servo trim (deg, level = 90 + trim)
-struct Axis { uint8_t ch; float dir, trim; };
-Axis axRoll  = {0, +1, 0};
-Axis axPitch = {1, +1, 0};
-Axis axYaw   = {2, +1, 0};
+// PCA9685 channel per axis, mechanical direction (+1/-1), servo trim (deg, level = 90 + trim), use Ki?, own Kp (0 = Kp).
+// The MPU6050 sits before the pitch joint: the roll servo moves it, the pitch and yaw servos don't (measured).
+// So roll is a real feedback loop, while pitch has no feedback and simply counter-rotates by the measured tilt (gain tuned by eye).
+// ponytail: move the MPU6050 onto the camera platform to close the loop on all axes.
+struct Axis { uint8_t ch; float dir, trim; bool integral; float kp; };
+Axis axRoll  = {0, -1, 0, true,  0};
+Axis axPitch = {1, +1, 0, false, 1.3f};
+Axis axYaw   = {2, +1, 0, false, 0};
 
-float Kp = 1.5f, Ki = 0.0f, Kd = 0.05f;
+float Kp = 0.4f, Ki = 0.5f, Kd = 0.02f;   // tuned on roll step responses; Kp 0.8 already oscillates
 const float I_MAX = 30.0f;    // anti-windup clamp (deg of servo travel)
 const float OUT_MAX = 80.0f;  // servo swing limit around centre (deg)
+const uint32_t IMU_LOST_MS = 500;    // no good IMU reading for this long = fault: centre the servos and report it
+const uint32_t STUCK_MS = 3000;      // roll or pitch servo at its limit this long = something is wrong: stop
+bool imuOk = true;
 
 float iRoll, iPitch, iYaw;   // integral term per axis
 
@@ -46,12 +52,16 @@ float sr = 90 + axRoll.trim, sp = 90 + axPitch.trim, sy = 90 + axYaw.trim;   // 
 Angles angles = {0, 0, 0};
 uint32_t lastMicros;
 
+void centreServos() {
+  sr = 90 + axRoll.trim; sp = 90 + axPitch.trim; sy = 90 + axYaw.trim;
+  servoWrite(axRoll.ch, sr); servoWrite(axPitch.ch, sp); servoWrite(axYaw.ch, sy);
+}
+
 void zeroGimbal() {
   angles = {0, 0, 0};
   iRoll = iPitch = iYaw = 0;
   yawTarget = pitchTarget = 0;
-  sr = 90 + axRoll.trim; sp = 90 + axPitch.trim; sy = 90 + axYaw.trim;
-  if (running) { servoWrite(axRoll.ch, sr); servoWrite(axPitch.ch, sp); servoWrite(axYaw.ch, sy); }
+  if (running) centreServos();
 }
 
 void setTrackMode(bool on) {
@@ -128,8 +138,8 @@ void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
 // returns the commanded servo angle (hobby servos give no position feedback)
 float pid(float target, float &i, const Axis &ax, float angle, float rate, float dt) {
   float err = target - angle; // Need to change to target
-  i = constrain(i + Ki * err * dt, -I_MAX, I_MAX);
-  float u = constrain(Kp * err + i - Kd * rate, -OUT_MAX, OUT_MAX);
+  i = ax.integral ? constrain(i + Ki * err * dt, -I_MAX, I_MAX) : 0;
+  float u = constrain((ax.kp > 0 ? ax.kp : Kp) * err + i - Kd * rate, -OUT_MAX, OUT_MAX);
   float servo = constrain(90.0f + ax.trim + ax.dir * u, 0.0f, 180.0f);
   servoWrite(ax.ch, servo);
   return servo;
@@ -163,15 +173,15 @@ void setup() {
   Wire.setClock(WIRE_CLOCK);
 
   Serial.println("Starting up MPU... keep it still");
-  if (!mpuBegin(ACCEL_2G, GYRO_250)) {
+  while (!mpuBegin(ACCEL_2G, GYRO_250)) {   // keep trying: a wire pushed back in is enough to carry on
     Serial.println("MPU6050 not found — check wiring");
-    while (true) delay(1000);
+    delay(1000);
   }
 
   Serial.println("Starting up servo...");
-  if (!servoBegin()) {
+  while (!servoBegin()) {
     Serial.println("PCA9685 not found — check wiring");
-    while (true) delay(1000);
+    delay(1000);
   }
   for (Axis *a : {&axRoll, &axPitch, &axYaw}) servoWrite(a->ch, 90 + a->trim);
   delay(1000);   // let the servos arrive: calibrating while they move gives a bad gyro offset and yaw runs away
@@ -197,10 +207,14 @@ void loop() {
   mqttLoop();
 
   ImuData d;
+  static uint32_t lastGood = millis();
   if (mpuRead(d)) {
     uint32_t now = micros();
-    float dt = (now - lastMicros) * 1e-6f;
+    float dt = min((now - lastMicros) * 1e-6f, 0.05f);   // a long gap must not turn into a huge gyro step
     lastMicros = now;
+    lastGood = millis();
+    if (!imuOk) Serial.println("IMU back");
+    imuOk = true;
 
     updateAngles(angles, d, dt);
 
@@ -210,10 +224,23 @@ void loop() {
       sy = pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
     }
   } else {
-    Serial.println("read failed");
-    delay(100);
-    lastMicros = micros();
-    if (!trackMode) return;   // tracking doesn't need the IMU
+    delay(5);
+    if (imuOk && millis() - lastGood > IMU_LOST_MS) {
+      imuOk = false;
+      Serial.println("IMU FAULT: no good reading, check the MPU6050 wires");
+      iRoll = iPitch = iYaw = 0;
+      if (running && !trackMode) centreServos();
+    }
+  }
+
+  static uint32_t freeSince = 0;   // last time roll and pitch were away from their limits
+  bool atLimit = fabsf(sr - 90 - axRoll.trim) > OUT_MAX - 0.5f || fabsf(sp - 90 - axPitch.trim) > OUT_MAX - 0.5f;
+  if (!running || trackMode || !atLimit) {
+    freeSince = millis();
+  } else if (millis() - freeSince > STUCK_MS) {
+    Serial.println("SERVO AT LIMIT too long: stopping. Check the IMU and axis directions, then press Start");
+    setRunning(false);
+    centreServos();
   }
 
   static uint32_t lastPrint = 0;
@@ -226,8 +253,8 @@ void loop() {
   if (millis() - lastPub > PUBLISH_MS) {
     lastPub = millis();
     char b[224];
-    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f,\"run\":%d,\"track\":%d}",
-             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running, (int)trackMode);
+    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f,\"run\":%d,\"track\":%d,\"kp\":%.3f,\"ki\":%.3f,\"kd\":%.3f,\"imu\":%d}",
+             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running, (int)trackMode, Kp, Ki, Kd, (int)imuOk);
     mqttPublish(DATA_TOPIC, b);
   }
 }

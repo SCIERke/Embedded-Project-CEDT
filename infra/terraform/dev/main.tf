@@ -32,7 +32,7 @@ resource "google_compute_firewall" "app" {
   network = "default"
   allow {
     protocol = "tcp"
-    ports    = ["1883", "8181", "3000", "8000"]
+    ports    = ["1883", "8181", "3000", "3001", "8000"]
   }
   source_ranges = ["0.0.0.0/0"]
   target_tags   = ["chicken-gimbal"]
@@ -55,7 +55,7 @@ resource "google_compute_instance" "vm" {
     [ -d /opt/app ] || git clone ${var.repo_url} /opt/app
     cd /opt/app
     printf "DATA_DIR=/mnt/data\nTRACKER_SOURCE=unused\n" > .env   # compose requires TRACKER_SOURCE even though the tracker profile is off
-    docker compose up -d --build sensor-db mqtt-broker grafana backend
+    docker compose up -d --build sensor-db mqtt-broker grafana backend frontend
   EOT
 
   boot_disk {

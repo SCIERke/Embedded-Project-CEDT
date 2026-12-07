@@ -1,10 +1,26 @@
 import React, { useState } from 'react';
-import { Sliders, RotateCcw, AlertTriangle, Lock } from 'lucide-react';
-import { setTracking } from '../services/controlApi';
+import { Sliders, RotateCcw, AlertTriangle } from 'lucide-react';
+import { sendCommand, setPid, setTracking } from '../services/controlApi';
 
 // track: the mode the gimbal itself reports, so the highlighted button means it really switched.
-export const ControlPanel: React.FC<{ track?: number }> = ({ track }) => {
+export const ControlPanel: React.FC<{
+  track?: number;
+  run?: number;
+  gimbalGains?: { kp?: number; ki?: number; kd?: number }; // as the gimbal reports them
+}> = ({ track, run, gimbalGains }) => {
   const [error, setError] = useState('');
+  // The sliders start at the firmware defaults; the line under the button shows what the gimbal really uses.
+  const [gains, setGains] = useState({ kp: 0.4, ki: 0.5, kd: 0.02 });
+  const [sent, setSent] = useState(false);
+  const apply = () => {
+    setError('');
+    setPid(gains).then(() => setSent(true)).catch((e: Error) => setError(e.message));
+  };
+  const command = (name: 'reset' | 'stop' | 'start') => {
+    setError('');
+    sendCommand(name).catch((e: Error) => setError(e.message));
+  };
+  const stopped = run === 0; // what the gimbal itself reports
   const choose = (mode: 'auto' | 'off') => {
     setError('');
     setTracking(mode).catch((e: Error) => setError(e.message));
@@ -19,10 +35,6 @@ export const ControlPanel: React.FC<{ track?: number }> = ({ track }) => {
               Gimbal Controller &amp; PID
             </h3>
           </div>
-          <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 font-mono shrink-0">
-            <Lock className="w-2.5 h-2.5" />
-            UNWIRED
-          </span>
         </div>
 
         <div className="grid grid-cols-2 gap-2 mb-3">
@@ -44,91 +56,67 @@ export const ControlPanel: React.FC<{ track?: number }> = ({ track }) => {
         </div>
         {error && <p className="text-[11px] font-mono text-rose-400 mb-3">{error}</p>}
 
-        <p className="text-[11px] font-mono text-slate-500 mb-4 bg-slate-950/60 border border-slate-800/80 rounded-lg px-3 py-2">
-          PID tuning, Zero Calibrate, and Stop are disabled until backend &amp; firmware MQTT commands are implemented.
-        </p>
-
-        <div className="space-y-3 opacity-50 pointer-events-none select-none" aria-disabled="true">
-          <div>
-            <div className="flex justify-between text-xs font-mono text-slate-300 mb-1">
-              <span>Proportional (Kp)</span>
-              <span className="text-purple-400 font-bold">1.50</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="5"
-              step="0.05"
-              value={1.5}
-              disabled
-              readOnly
-              className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none"
-            />
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs font-mono text-slate-300 mb-1">
-              <span>Integral (Ki)</span>
-              <span className="text-purple-400 font-bold">0.000</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="0.5"
-              step="0.005"
-              value={0}
-              disabled
-              readOnly
-              className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none"
-            />
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs font-mono text-slate-300 mb-1">
-              <span>Derivative (Kd)</span>
-              <span className="text-purple-400 font-bold">0.050</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="0.5"
-              step="0.005"
-              value={0.05}
-              disabled
-              readOnly
-              className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none"
-            />
-          </div>
+        <div className="space-y-3">
+          {([['kp', 'Proportional (Kp)', 5, 0.05], ['ki', 'Integral (Ki)', 0.5, 0.005], ['kd', 'Derivative (Kd)', 0.5, 0.005]] as const).map(
+            ([key, label, max, step]) => (
+              <label key={key} className="block">
+                <div className="flex justify-between text-xs font-mono text-slate-300 mb-1">
+                  <span>{label}</span>
+                  <span className="text-purple-400 font-bold">{gains[key].toFixed(3)}</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max={max}
+                  step={step}
+                  value={gains[key]}
+                  onChange={(e) => {
+                    setSent(false);
+                    setGains({ ...gains, [key]: Number(e.target.value) });
+                  }}
+                  className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-purple-500"
+                />
+              </label>
+            ),
+          )}
 
           <button
             type="button"
-            disabled
-            title="Disabled: backend PID endpoint is a stub"
-            className="w-full mt-2 py-2 px-4 bg-slate-800 text-slate-500 text-xs font-bold rounded-lg border border-slate-700 cursor-not-allowed"
+            onClick={apply}
+            className="w-full mt-2 py-2 px-4 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-lg border border-purple-400 cursor-pointer"
           >
-            Apply PID Gains
+            {sent ? 'Sent' : 'Apply PID Gains'}
           </button>
+          <p className="text-xs font-mono text-emerald-400">
+            Gimbal is using:{' '}
+            {gimbalGains?.kp !== undefined && gimbalGains.ki !== undefined && gimbalGains.kd !== undefined
+              ? `Kp ${gimbalGains.kp.toFixed(3)} · Ki ${gimbalGains.ki.toFixed(3)} · Kd ${gimbalGains.kd.toFixed(3)}`
+              : 'no data from the gimbal'}
+          </p>
+          <p className="text-[11px] font-mono text-slate-500">
+            Lost when the gimbal reboots. All zero = stop.
+          </p>
         </div>
       </div>
 
-      <div className="pt-4 border-t border-slate-800 flex gap-2 mt-4 opacity-50">
+      <div className="pt-4 border-t border-slate-800 flex gap-2 mt-4">
         <button
           type="button"
-          disabled
-          title="Disabled: backend reset endpoint is a stub"
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-800 text-slate-500 text-xs font-semibold rounded-lg border border-slate-700 cursor-not-allowed"
+          onClick={() => command('reset')}
+          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg border border-slate-700 cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           Zero Calibrate
         </button>
         <button
           type="button"
-          disabled
-          title="Disabled: real stop requires backend and firmware support"
-          className="flex items-center justify-center gap-1 py-2 px-3 bg-slate-800 text-slate-500 text-xs font-semibold rounded-lg border border-slate-700 cursor-not-allowed"
+          onClick={() => command(stopped ? 'start' : 'stop')}
+          className={`flex items-center justify-center gap-1 py-2 px-3 text-white text-xs font-semibold rounded-lg border cursor-pointer ${
+            stopped ? 'bg-emerald-700 border-emerald-500' : 'bg-rose-700 border-rose-500'
+          }`}
         >
           <AlertTriangle className="w-3.5 h-3.5" />
-          Stop
+          {stopped ? 'Start' : 'Stop'}
         </button>
       </div>
     </div>

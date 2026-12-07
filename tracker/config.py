@@ -1,9 +1,10 @@
 """Tracker settings: constants, plus the environment variables, validated at startup. Stdlib only."""
 import os
+from pathlib import Path
 from dataclasses import dataclass
 
 MODEL = "yolo11n.pt"  # baked into the image / auto-downloads on first run (Dockerfile names it too)
-TRACKER = "bytetrack.yaml"
+TRACKER = str(Path(__file__).with_name("bytetrack.yaml"))
 PERSON_CLASS = 0
 
 FRAME_TOPIC = "camera/frame"
@@ -12,7 +13,7 @@ STATE_TOPIC = "tracker/state"
 
 FRAME_FPS, FRAME_WIDTH, JPEG_QUALITY = 12, 640, 70  # what the dashboard gets
 AIM_Y = 0.2  # aim point, as a fraction of box height below its top
-LOST_FRAMES = 30  # frames without the locked person before giving up on them
+LOST_FRAMES = 90  # frames without the locked person before giving up on them (bytetrack.yaml track_buffer matches)
 
 
 @dataclass(frozen=True)
