@@ -64,6 +64,19 @@ func pidHandler(pub publishFunc) http.HandlerFunc {
 	}
 }
 
+// joySpeedHandler sets how fast the gimbal turns with the joystick fully pushed, in degrees per second.
+func joySpeedHandler(pub publishFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Speed float64 }
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&in)
+		if err != nil || in.Speed < 10 || in.Speed > 240 {
+			http.Error(w, `want {"speed":10..240}`, http.StatusBadRequest)
+			return
+		}
+		reply(w, pub(cmdTopic, false, fmt.Sprintf(`{"speed":%.0f}`, in.Speed)))
+	}
+}
+
 // resetHandler zeroes the gimbal's angles and targets (the dashboard's "Zero Calibrate").
 func resetHandler(pub publishFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { reply(w, pub(cmdTopic, false, `{"reset":1}`)) }

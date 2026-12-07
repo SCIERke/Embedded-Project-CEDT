@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { Sliders, RotateCcw, AlertTriangle } from 'lucide-react';
-import { sendCommand, setPid, setTracking } from '../services/controlApi';
+import { sendCommand, setJoySpeed, setPid, setTracking } from '../services/controlApi';
 
 // track: the mode the gimbal itself reports, so the highlighted button means it really switched.
 export const ControlPanel: React.FC<{
   track?: number;
   run?: number;
   gimbalGains?: { kp?: number; ki?: number; kd?: number }; // as the gimbal reports them
-  joy?: { jx?: number; jy?: number; sp?: number; sy?: number }; // stick position (%) and servo angles
+  joy?: { jx?: number; jy?: number; sp?: number; sy?: number; spd?: number }; // stick (%), servo angles, speed
 }> = ({ track, run, gimbalGains, joy }) => {
   const [error, setError] = useState('');
   // The sliders start at the firmware defaults; the line under the button shows what the gimbal really uses.
@@ -20,6 +20,11 @@ export const ControlPanel: React.FC<{
   const command = (name: 'reset' | 'stop' | 'start') => {
     setError('');
     sendCommand(name).catch((e: Error) => setError(e.message));
+  };
+  const [speed, setSpeed] = useState(90); // firmware default
+  const sendSpeed = () => {
+    setError('');
+    setJoySpeed(speed).catch((e: Error) => setError(e.message));
   };
   const stopped = run === 0; // what the gimbal itself reports
   const choose = (mode: 'auto' | 'off' | 'joystick') => {
@@ -73,6 +78,27 @@ export const ControlPanel: React.FC<{
             {track !== 2 && <p className="text-slate-500">Press Joystick to steer</p>}
           </div>
         </div>
+
+        <label className="block mb-3">
+          <div className="flex justify-between text-xs font-mono text-slate-300 mb-1">
+            <span>Joystick sensitivity (°/s)</span>
+            <span className="text-purple-400 font-bold">{speed}</span>
+          </div>
+          <input
+            type="range"
+            min="10"
+            max="240"
+            step="10"
+            value={speed}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            onPointerUp={sendSpeed}
+            onKeyUp={sendSpeed}
+            className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-purple-500"
+          />
+          <p className="text-[11px] font-mono text-emerald-400">
+            Gimbal is using: {joy?.spd !== undefined ? `${joy.spd} °/s` : 'no data'}
+          </p>
+        </label>
 
         <div className="space-y-3">
           {([['kp', 'Proportional (Kp)', 5, 0.05], ['ki', 'Integral (Ki)', 0.5, 0.005], ['kd', 'Derivative (Kd)', 0.5, 0.005]] as const).map(
