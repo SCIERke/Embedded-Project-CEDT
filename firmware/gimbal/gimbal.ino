@@ -11,6 +11,7 @@
 #define TARGET_TOPIC "gimbal/target"
 #define CMD_TOPIC "gimbal/cmd"   // {"kp","ki","kd"} or {"reset":1}
 #define RUN_TOPIC "gimbal/run"   // {"run":0|1}, retained, so a rebooted gimbal stays stopped
+#define MODE_TOPIC "gimbal/mode" // {"track":0|1}, retained
 #define NODE_ID "n1"
 #define DATA_TOPIC "nodes/" NODE_ID "/data"   // gateway subscribes nodes/+/data
 #define PUBLISH_MS 200
@@ -24,7 +25,7 @@ Axis axYaw   = {2, +1, 0};
 
 float Kp = 1.5f, Ki = 0.0f, Kd = 0.05f;
 const float I_MAX = 30.0f;    // anti-windup clamp (deg of servo travel)
-const float OUT_MAX = 60.0f;  // servo swing limit around centre (deg)
+const float OUT_MAX = 80.0f;  // servo swing limit around centre (deg)
 
 float iRoll, iPitch, iYaw;   // integral term per axis
 
@@ -33,14 +34,14 @@ const float HFOV = 60.0f, VFOV = 45.0f;
 
 const float TRACK_SIGN_YAW = +1, TRACK_SIGN_PITCH = +1;
 const float TARGET_MAX = 45.0f;
-const float TRACK_GAIN = 0.6f;             // share of the tracker error applied per frame; lower if it overshoots
-const uint32_t TARGET_TIMEOUT_MS = 2000;   // tracker went quiet -> return to centre
+const float TRACK_STEP = 4.0f;       // deg the servo moves per tracker message with the person at the frame edge; lower if it overshoots
+const float TRACK_DEADBAND = 0.08f;  // person this close to centre: don't move
 const float KP_MAX = 5.0f, KI_MAX = 0.5f, KD_MAX = 0.5f;   // limits for gains received over MQTT
 
 float yawTarget, pitchTarget;
 bool running = true;     // false = no new servo commands, so the servos hold where they are
-bool tracking = false;   // last target came from the tracker (it carries an "id"), so it can time out
-uint32_t lastTarget;
+bool trackMode = false;  // true = camera drives the servos (no IMU), false = IMU stabilises (tracker ignored)
+float sr = 90 + axRoll.trim, sp = 90 + axPitch.trim, sy = 90 + axYaw.trim;   // last commanded
 
 Angles angles = {0, 0, 0};
 uint32_t lastMicros;
@@ -49,7 +50,25 @@ void zeroGimbal() {
   angles = {0, 0, 0};
   iRoll = iPitch = iYaw = 0;
   yawTarget = pitchTarget = 0;
-  tracking = false;
+  sr = 90 + axRoll.trim; sp = 90 + axPitch.trim; sy = 90 + axYaw.trim;
+  if (running) { servoWrite(axRoll.ch, sr); servoWrite(axPitch.ch, sp); servoWrite(axYaw.ch, sy); }
+}
+
+void setTrackMode(bool on) {
+  if (on == trackMode) return;
+  trackMode = on;
+  iRoll = iPitch = iYaw = 0;
+  yawTarget = pitchTarget = 0;
+  angles.yaw = 0;   // yaw has no reference: whatever was turned while tracking becomes the new centre
+  if (on && running) { sr = 90 + axRoll.trim; servoWrite(axRoll.ch, sr); }   // camera level, only pan and tilt follow
+  Serial.println(on ? "MODE: track person" : "MODE: stabilise");
+}
+
+// One tracking step: nudge the servo toward the person, hold when centred or lost.
+void follow(float &servo, const Axis &ax, float err) {
+  if (fabsf(err) < TRACK_DEADBAND) return;
+  servo = constrain(servo + ax.dir * TRACK_STEP * err, 90 + ax.trim - OUT_MAX, 90 + ax.trim + OUT_MAX);
+  servoWrite(ax.ch, servo);
 }
 
 void setRunning(bool run) {
@@ -57,7 +76,6 @@ void setRunning(bool run) {
   running = run;
   iRoll = iPitch = iYaw = 0;
   yawTarget = pitchTarget = 0;
-  tracking = false;
   Serial.println(run ? "RUNNING" : "STOPPED (servos hold position)");
 }
 
@@ -70,6 +88,12 @@ void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
   if (strcmp(topic, RUN_TOPIC) == 0) {
     float run;
     if (jsonNum(buf, "\"run\"", run)) setRunning(run != 0);
+    return;
+  }
+
+  if (strcmp(topic, MODE_TOPIC) == 0) {
+    float track;
+    if (jsonNum(buf, "\"track\"", track)) setTrackMode(track != 0);
     return;
   }
 
@@ -89,12 +113,14 @@ void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
 
   float ex, ey, id;
   if (!running || !jsonNum(buf, "\"ex\"", ex) || !jsonNum(buf, "\"ey\"", ey)) return;
-  tracking = jsonNum(buf, "\"id\"", id);   // a manual aim has no id and stays until replaced
-  lastTarget = millis();
-  float gain = tracking ? TRACK_GAIN : 1.0f;
-  ex *= gain;
-  ey *= gain;
+  // tracker targets carry an "id" and only count in track mode; a manual aim has none and only counts when stabilising
+  if (jsonNum(buf, "\"id\"", id) != trackMode) return;
 
+  if (trackMode) {
+    follow(sy, axYaw,   TRACK_SIGN_YAW   * ex);
+    follow(sp, axPitch, TRACK_SIGN_PITCH * ey);
+    return;
+  }
   yawTarget   = constrain(angles.yaw   + TRACK_SIGN_YAW   * ex * HFOV / 2, -TARGET_MAX, TARGET_MAX);
   pitchTarget = constrain(angles.pitch + TRACK_SIGN_PITCH * ey * VFOV / 2, -TARGET_MAX, TARGET_MAX);
 }
@@ -148,6 +174,7 @@ void setup() {
     while (true) delay(1000);
   }
   for (Axis *a : {&axRoll, &axPitch, &axYaw}) servoWrite(a->ch, 90 + a->trim);
+  delay(1000);   // let the servos arrive: calibrating while they move gives a bad gyro offset and yaw runs away
 
   Serial.println("Calibrating... keep it still");
   mpuCalibrate();
@@ -159,6 +186,7 @@ void setup() {
   mqttSubscribe(TARGET_TOPIC);
   mqttSubscribe(RUN_TOPIC);
   mqttSubscribe(CMD_TOPIC);
+  mqttSubscribe(MODE_TOPIC);
 
   lastMicros = micros();
 }
@@ -169,29 +197,23 @@ void loop() {
   mqttLoop();
 
   ImuData d;
-  if (!mpuRead(d)) {
+  if (mpuRead(d)) {
+    uint32_t now = micros();
+    float dt = (now - lastMicros) * 1e-6f;
+    lastMicros = now;
+
+    updateAngles(angles, d, dt);
+
+    if (running && !trackMode) {
+      sr = pid(0, iRoll,   axRoll,  angles.roll,  d.gx, dt);
+      sp = pid(pitchTarget, iPitch, axPitch, angles.pitch, d.gy, dt);
+      sy = pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
+    }
+  } else {
     Serial.println("read failed");
     delay(100);
     lastMicros = micros();
-    return;
-  }
-
-  uint32_t now = micros();
-  float dt = (now - lastMicros) * 1e-6f;
-  lastMicros = now;
-
-  updateAngles(angles, d, dt);
-
-  if (tracking && millis() - lastTarget > TARGET_TIMEOUT_MS) {
-    tracking = false;
-    yawTarget = pitchTarget = 0;
-  }
-
-  static float sr = 90 + axRoll.trim, sp = 90 + axPitch.trim, sy = 90 + axYaw.trim;   // last commanded
-  if (running) {
-    sr = pid(0, iRoll,   axRoll,  angles.roll,  d.gx, dt);
-    sp = pid(pitchTarget, iPitch, axPitch, angles.pitch, d.gy, dt);
-    sy = pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
+    if (!trackMode) return;   // tracking doesn't need the IMU
   }
 
   static uint32_t lastPrint = 0;
@@ -203,9 +225,9 @@ void loop() {
   static uint32_t lastPub = 0, seq = 0;   // seq lets the gateway/dashboard see dropped messages
   if (millis() - lastPub > PUBLISH_MS) {
     lastPub = millis();
-    char b[192];
-    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f,\"run\":%d}",
-             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running);
+    char b[224];
+    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f,\"run\":%d,\"track\":%d}",
+             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running, (int)trackMode);
     mqttPublish(DATA_TOPIC, b);
   }
 }

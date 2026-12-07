@@ -13,3 +13,17 @@ export async function sendTarget(ex: number, ey: number): Promise<void> {
     throw new Error(msg);
   }
 }
+
+/** 'auto' = the camera drives the gimbal, 'off' = IMU stabilisation only. */
+export async function setTracking(mode: 'auto' | 'off'): Promise<void> {
+  const res = await fetch('/api/v1/control/tracking', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  });
+
+  if (!res.ok) {
+    const msg = (await res.text()).trim() || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+}

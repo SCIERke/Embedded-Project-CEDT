@@ -38,6 +38,7 @@ export function useTelemetryStream() {
           sr: parsed.sr,
           sp: parsed.sp,
           sy: parsed.sy,
+          track: parsed.track,
           lastSeen: ts,
           history,
         },
