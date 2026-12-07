@@ -181,7 +181,7 @@ export function App() {
             isStale={activeStale}
             hasData={Boolean(activeNode)}
           />
-          <ControlPanel />
+          <ControlPanel track={activeNode?.track} />
         </div>
 
         {/* Center & Right Column: Camera View + History Chart */}

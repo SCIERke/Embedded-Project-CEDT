@@ -19,6 +19,7 @@ export interface RawTelemetry {
   sr?: number;
   sp?: number;
   sy?: number;
+  track?: number;
   temp?: number;
   orientation?: {
     roll?: number;
@@ -36,6 +37,7 @@ export interface NodeState {
   sr?: number;
   sp?: number;
   sy?: number;
+  track?: number;
   lastSeen: number;
   history: TelemetryPoint[];
 }
@@ -54,6 +56,7 @@ export function parseTelemetry(raw: RawTelemetry) {
     sr: raw.sr,
     sp: raw.sp,
     sy: raw.sy,
+    track: raw.track,
     temp: raw.temp ?? 25,
   };
 }

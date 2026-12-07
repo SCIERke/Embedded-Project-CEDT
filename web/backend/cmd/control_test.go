@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -74,5 +75,22 @@ func TestPIDAndReset(t *testing.T) {
 	want := []sent{{cmdTopic, false, `{"kp":1.500,"ki":0.000,"kd":0.050}`}, {cmdTopic, false, `{"reset":1}`}}
 	if len(log) != 2 || log[0] != want[0] || log[1] != want[1] {
 		t.Fatalf("published %v", log)
+	}
+}
+
+func TestTrackingModeReachesGimbalAndTracker(t *testing.T) {
+	var log []sent
+	pub := record(&log)
+	for _, mode := range []string{"auto", "off"} {
+		post(func(w *httptest.ResponseRecorder) {
+			trackingHandler(pub)(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"mode":"`+mode+`"}`)))
+		}, 204, t)
+	}
+	want := []sent{
+		{modeTopic, true, `{"track":1}`}, {selectTopic, false, `{"mode":"auto"}`},
+		{modeTopic, true, `{"track":0}`}, {selectTopic, false, `{"mode":"off"}`},
+	}
+	if !slices.Equal(log, want) {
+		t.Fatalf("published %v, want %v", log, want)
 	}
 }

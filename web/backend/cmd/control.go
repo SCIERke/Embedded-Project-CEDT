@@ -7,8 +7,9 @@ import (
 )
 
 const (
-	runTopic = "gimbal/run"
-	cmdTopic = "gimbal/cmd"
+	runTopic  = "gimbal/run"
+	cmdTopic  = "gimbal/cmd"
+	modeTopic = "gimbal/mode"
 )
 
 // publishFunc sends an MQTT message; false means the broker is unreachable.

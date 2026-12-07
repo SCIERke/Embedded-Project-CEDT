@@ -6,7 +6,7 @@
 #define servoMIN 150
 #endif
 #ifndef servoMAX
-#define servoMAX 1000
+#define servoMAX 600
 #endif
 #ifndef SERVO_FREQ
 #define SERVO_FREQ 60

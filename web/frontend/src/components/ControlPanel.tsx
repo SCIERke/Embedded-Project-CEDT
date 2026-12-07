@@ -1,7 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Sliders, RotateCcw, AlertTriangle, Lock } from 'lucide-react';
+import { setTracking } from '../services/controlApi';
 
-export const ControlPanel: React.FC = () => {
+// track: the mode the gimbal itself reports, so the highlighted button means it really switched.
+export const ControlPanel: React.FC<{ track?: number }> = ({ track }) => {
+  const [error, setError] = useState('');
+  const choose = (mode: 'auto' | 'off') => {
+    setError('');
+    setTracking(mode).catch((e: Error) => setError(e.message));
+  };
   return (
     <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-4 sm:p-5 shadow-lg flex flex-col justify-between">
       <div>
@@ -17,6 +24,25 @@ export const ControlPanel: React.FC = () => {
             UNWIRED
           </span>
         </div>
+
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          {([['off', 'PID Stabilize', 0], ['auto', 'Track Person', 1]] as const).map(([mode, label, value]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={track === value}
+              onClick={() => choose(mode)}
+              className={`py-2 px-3 text-xs font-bold rounded-lg border cursor-pointer ${
+                track === value
+                  ? 'bg-purple-600 border-purple-400 text-white'
+                  : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {error && <p className="text-[11px] font-mono text-rose-400 mb-3">{error}</p>}
 
         <p className="text-[11px] font-mono text-slate-500 mb-4 bg-slate-950/60 border border-slate-800/80 rounded-lg px-3 py-2">
           PID tuning, Zero Calibrate, and Stop are disabled until backend &amp; firmware MQTT commands are implemented.

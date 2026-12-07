@@ -123,6 +123,11 @@ func trackingHandler(pub publishFunc) http.HandlerFunc {
 			http.Error(w, `want {"mode":"auto"|"off"}`, http.StatusBadRequest)
 			return
 		}
-		reply(w, pub(selectTopic, false, `{"mode":"`+in.Mode+`"}`))
+		// retained, so a rebooted gimbal stays in the chosen mode
+		track := `{"track":0}`
+		if in.Mode == "auto" {
+			track = `{"track":1}`
+		}
+		reply(w, pub(modeTopic, true, track) && pub(selectTopic, false, `{"mode":"`+in.Mode+`"}`))
 	}
 }
