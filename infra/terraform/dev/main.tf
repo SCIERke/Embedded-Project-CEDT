@@ -50,6 +50,8 @@ resource "google_compute_instance" "vm" {
     mkdir -p /mnt/data
     blkid /dev/disk/by-id/google-data || mkfs.ext4 -m 0 /dev/disk/by-id/google-data   # format only a blank disk
     mountpoint -q /mnt/data || mount /dev/disk/by-id/google-data /mnt/data
+    mkdir -p /mnt/data/core/data /mnt/data/core/plugins
+    chown -R 1500:1500 /mnt/data/core   # the influxdb3 image runs as uid 1500, docker would create these as root
     command -v git || (apt-get update && apt-get install -y git)
     command -v docker || curl -fsSL https://get.docker.com | sh   # includes the compose v2 plugin (apt docker-compose v1 lacks profiles)
     [ -d /opt/app ] || git clone ${var.repo_url} /opt/app
@@ -60,7 +62,7 @@ resource "google_compute_instance" "vm" {
 
   boot_disk {
     initialize_params {
-      image = "debian-cloud/debian-11"
+      image = "debian-cloud/debian-12"
     }
   }
 
