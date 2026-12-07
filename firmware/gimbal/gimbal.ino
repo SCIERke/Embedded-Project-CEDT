@@ -11,10 +11,14 @@
 #define TARGET_TOPIC "gimbal/target"
 #define CMD_TOPIC "gimbal/cmd"   // {"kp","ki","kd"} or {"reset":1}
 #define RUN_TOPIC "gimbal/run"   // {"run":0|1}, retained, so a rebooted gimbal stays stopped
-#define MODE_TOPIC "gimbal/mode" // {"track":0|1}, retained
+#define MODE_TOPIC "gimbal/mode" // {"track":0|1|2} = stabilise | track person | joystick, retained
 #define NODE_ID "n1"
 #define DATA_TOPIC "nodes/" NODE_ID "/data"   // gateway subscribes nodes/+/data
 #define PUBLISH_MS 200
+#define JOY_X_PIN 35    // analog pins must be ADC1 (32-39): ADC2 (e.g. IO2, IO4) can't be read while WiFi is on
+#define JOY_Y_PIN 34    // power the joystick from 3V3, not 5V
+#define JOY_SW_PIN 14   // push = back to the home position, in every mode
+#define JOY_MS 20
 
 // ---- Tuning knobs ----
 // PCA9685 channel per axis, mechanical direction (+1/-1), servo trim (deg, level = 90 + trim), use Ki?, own Kp (0 = Kp).
@@ -46,7 +50,14 @@ const float KP_MAX = 5.0f, KI_MAX = 0.5f, KD_MAX = 0.5f;   // limits for gains r
 
 float yawTarget, pitchTarget;
 bool running = true;     // false = no new servo commands, so the servos hold where they are
-bool trackMode = false;  // true = camera drives the servos (no IMU), false = IMU stabilises (tracker ignored)
+enum Mode { STABILISE, TRACK, JOYSTICK };   // IMU holds level | camera follows a person | the joystick aims
+Mode mode = STABILISE;
+const float JOY_SPEED = 90.0f;               // deg/s at full stick
+const float JOY_SIGN_X = +1, JOY_SIGN_Y = +1;  // flip if an axis moves the wrong way
+const int JOY_DEADZONE = 250;                // ADC counts around the resting point
+const int JOY_RANGE = 1800;                  // ADC counts from rest to full stick
+int joyCentreX, joyCentreY;                  // resting point, measured at boot
+bool joyOk;
 float sr = 90 + axRoll.trim, sp = 90 + axPitch.trim, sy = 90 + axYaw.trim;   // last commanded
 
 Angles angles = {0, 0, 0};
@@ -64,14 +75,47 @@ void zeroGimbal() {
   if (running) centreServos();
 }
 
-void setTrackMode(bool on) {
-  if (on == trackMode) return;
-  trackMode = on;
+void setMode(Mode m) {
+  if (m == mode) return;
+  mode = m;
   iRoll = iPitch = iYaw = 0;
   yawTarget = pitchTarget = 0;
-  angles.yaw = 0;   // yaw has no reference: whatever was turned while tracking becomes the new centre
-  if (on && running) { sr = 90 + axRoll.trim; servoWrite(axRoll.ch, sr); }   // camera level, only pan and tilt follow
-  Serial.println(on ? "MODE: track person" : "MODE: stabilise");
+  angles.yaw = 0;   // yaw has no reference: whatever was turned in another mode becomes the new centre
+  if (mode != STABILISE && running) { sr = 90 + axRoll.trim; servoWrite(axRoll.ch, sr); }   // camera level, only pan and tilt move
+  Serial.println(mode == TRACK ? "MODE: track person" : mode == JOYSTICK ? "MODE: joystick" : "MODE: stabilise");
+}
+
+// Stick deflection -1..1, zero inside the dead zone.
+float joyAxis(int pin, int centre) {
+  int v = analogRead(pin) - centre;
+  if (abs(v) < JOY_DEADZONE) return 0;
+  return constrain((float)v / JOY_RANGE, -1.0f, 1.0f);
+}
+
+void joyMove(float &servo, const Axis &ax, float stick) {
+  if (stick == 0) return;
+  servo = constrain(servo + ax.dir * stick * JOY_SPEED * JOY_MS / 1000, 90 + ax.trim - OUT_MAX, 90 + ax.trim + OUT_MAX);
+  servoWrite(ax.ch, servo);
+}
+
+void handleJoystick() {
+  static uint32_t last;
+  if (millis() - last < JOY_MS) return;
+  last = millis();
+
+  static bool wasDown;
+  static uint32_t lastPress;
+  bool down = digitalRead(JOY_SW_PIN) == LOW;
+  if (down && !wasDown && millis() - lastPress > 300) {   // 300 ms: switch bounce
+    lastPress = millis();
+    Serial.println("JOYSTICK: home");
+    zeroGimbal();
+  }
+  wasDown = down;
+
+  if (mode != JOYSTICK || !running || !joyOk) return;
+  joyMove(sy, axYaw,   JOY_SIGN_X * joyAxis(JOY_X_PIN, joyCentreX));   // left/right turns the base
+  joyMove(sp, axPitch, JOY_SIGN_Y * joyAxis(JOY_Y_PIN, joyCentreY));   // up/down tilts
 }
 
 // One tracking step: nudge the servo toward the person, hold when centred or lost.
@@ -103,7 +147,7 @@ void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
 
   if (strcmp(topic, MODE_TOPIC) == 0) {
     float track;
-    if (jsonNum(buf, "\"track\"", track)) setTrackMode(track != 0);
+    if (jsonNum(buf, "\"track\"", track) && (track == 0 || track == 1 || track == 2)) setMode((Mode)(int)track);
     return;
   }
 
@@ -124,9 +168,9 @@ void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
   float ex, ey, id;
   if (!running || !jsonNum(buf, "\"ex\"", ex) || !jsonNum(buf, "\"ey\"", ey)) return;
   // tracker targets carry an "id" and only count in track mode; a manual aim has none and only counts when stabilising
-  if (jsonNum(buf, "\"id\"", id) != trackMode) return;
+  if (mode == JOYSTICK || jsonNum(buf, "\"id\"", id) != (mode == TRACK)) return;
 
-  if (trackMode) {
+  if (mode == TRACK) {
     follow(sy, axYaw,   TRACK_SIGN_YAW   * ex);
     follow(sp, axPitch, TRACK_SIGN_PITCH * ey);
     return;
@@ -198,6 +242,13 @@ void setup() {
   mqttSubscribe(CMD_TOPIC);
   mqttSubscribe(MODE_TOPIC);
 
+  pinMode(JOY_SW_PIN, INPUT_PULLUP);
+  joyCentreX = analogRead(JOY_X_PIN);
+  joyCentreY = analogRead(JOY_Y_PIN);
+  // an unplugged or badly wired stick rests near an end of the range: don't let it drive the servos
+  joyOk = joyCentreX > 1000 && joyCentreX < 3100 && joyCentreY > 1000 && joyCentreY < 3100;
+  Serial.printf("Joystick centre %d %d%s\n", joyCentreX, joyCentreY, joyOk ? "" : " -- not detected, check wiring (don't touch it at boot)");
+
   lastMicros = micros();
 }
 
@@ -205,6 +256,7 @@ void loop() {
   handleSerial();
   wifiLoop();
   mqttLoop();
+  handleJoystick();
 
   ImuData d;
   static uint32_t lastGood = millis();
@@ -218,7 +270,7 @@ void loop() {
 
     updateAngles(angles, d, dt);
 
-    if (running && !trackMode) {
+    if (running && mode == STABILISE) {
       sr = pid(0, iRoll,   axRoll,  angles.roll,  d.gx, dt);
       sp = pid(pitchTarget, iPitch, axPitch, angles.pitch, d.gy, dt);
       sy = pid(yawTarget,   iYaw,   axYaw,   angles.yaw,   d.gz, dt);
@@ -229,13 +281,13 @@ void loop() {
       imuOk = false;
       Serial.println("IMU FAULT: no good reading, check the MPU6050 wires");
       iRoll = iPitch = iYaw = 0;
-      if (running && !trackMode) centreServos();
+      if (running && mode == STABILISE) centreServos();
     }
   }
 
   static uint32_t freeSince = 0;   // last time roll and pitch were away from their limits
   bool atLimit = fabsf(sr - 90 - axRoll.trim) > OUT_MAX - 0.5f || fabsf(sp - 90 - axPitch.trim) > OUT_MAX - 0.5f;
-  if (!running || trackMode || !atLimit) {
+  if (!running || mode != STABILISE || !atLimit) {
     freeSince = millis();
   } else if (millis() - freeSince > STUCK_MS) {
     Serial.println("SERVO AT LIMIT too long: stopping. Check the IMU and axis directions, then press Start");
@@ -252,9 +304,11 @@ void loop() {
   static uint32_t lastPub = 0, seq = 0;   // seq lets the gateway/dashboard see dropped messages
   if (millis() - lastPub > PUBLISH_MS) {
     lastPub = millis();
-    char b[224];
-    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.2f,\"pitch\":%.2f,\"yaw\":%.2f,\"sr\":%.2f,\"sp\":%.2f,\"sy\":%.2f,\"run\":%d,\"track\":%d,\"kp\":%.3f,\"ki\":%.3f,\"kd\":%.3f,\"imu\":%d}",
-             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running, (int)trackMode, Kp, Ki, Kd, (int)imuOk);
+    char joy[24] = "";   // stick position in %, left out when there is no joystick
+    if (joyOk) snprintf(joy, sizeof joy, ",\"jx\":%d,\"jy\":%d", (int)(joyAxis(JOY_X_PIN, joyCentreX) * 100), (int)(joyAxis(JOY_Y_PIN, joyCentreY) * 100));
+    char b[224];   // keep the message under ~190 bytes: the gateway and the MQTT library have small buffers
+    snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"sr\":%.1f,\"sp\":%.1f,\"sy\":%.1f,\"run\":%d,\"track\":%d,\"kp\":%.2f,\"ki\":%.3f,\"kd\":%.3f,\"imu\":%d%s}",
+             (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running, (int)mode, Kp, Ki, Kd, (int)imuOk, joy);
     mqttPublish(DATA_TOPIC, b);
   }
 }

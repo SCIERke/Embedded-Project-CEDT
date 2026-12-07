@@ -81,7 +81,7 @@ func TestPIDAndReset(t *testing.T) {
 func TestTrackingModeReachesGimbalAndTracker(t *testing.T) {
 	var log []sent
 	pub := record(&log)
-	for _, mode := range []string{"auto", "off"} {
+	for _, mode := range []string{"auto", "off", "joystick"} {
 		post(func(w *httptest.ResponseRecorder) {
 			trackingHandler(pub)(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"mode":"`+mode+`"}`)))
 		}, 204, t)
@@ -89,6 +89,7 @@ func TestTrackingModeReachesGimbalAndTracker(t *testing.T) {
 	want := []sent{
 		{modeTopic, true, `{"track":1}`}, {selectTopic, false, `{"mode":"auto"}`},
 		{modeTopic, true, `{"track":0}`}, {selectTopic, false, `{"mode":"off"}`},
+		{modeTopic, true, `{"track":2}`}, {selectTopic, false, `{"mode":"off"}`},
 	}
 	if !slices.Equal(log, want) {
 		t.Fatalf("published %v, want %v", log, want)

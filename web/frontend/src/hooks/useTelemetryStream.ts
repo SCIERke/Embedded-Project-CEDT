@@ -44,6 +44,8 @@ export function useTelemetryStream() {
           ki: parsed.ki,
           kd: parsed.kd,
           imu: parsed.imu,
+          jx: parsed.jx,
+          jy: parsed.jy,
           lastSeen: ts,
           history,
         },

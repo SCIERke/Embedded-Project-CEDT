@@ -193,7 +193,8 @@ export function App() {
           />
           <SoundCard />
           <ControlPanel track={activeNode?.track} run={activeNode?.run}
-            gimbalGains={activeStale ? undefined : (activeNode ?? undefined)} />
+            gimbalGains={activeStale ? undefined : (activeNode ?? undefined)}
+            joy={activeStale ? undefined : (activeNode ?? undefined)} />
         </div>
 
         {/* Center & Right Column: Camera View + History Chart */}
