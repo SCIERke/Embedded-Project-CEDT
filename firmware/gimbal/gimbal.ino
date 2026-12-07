@@ -9,7 +9,7 @@
 #define SERIAL_BAUDRATE 115200
 #define WIRE_CLOCK 400000
 #define TARGET_TOPIC "gimbal/target"
-#define CMD_TOPIC "gimbal/cmd"   // {"kp","ki","kd"} or {"reset":1}
+#define CMD_TOPIC "gimbal/cmd"   // {"kp","ki","kd"}, {"speed"} (joystick, deg/s) or {"reset":1}
 #define RUN_TOPIC "gimbal/run"   // {"run":0|1}, retained, so a rebooted gimbal stays stopped
 #define MODE_TOPIC "gimbal/mode" // {"track":0|1|2} = stabilise | track person | joystick, retained
 #define NODE_ID "n1"
@@ -52,7 +52,7 @@ float yawTarget, pitchTarget;
 bool running = true;     // false = no new servo commands, so the servos hold where they are
 enum Mode { STABILISE, TRACK, JOYSTICK };   // IMU holds level | camera follows a person | the joystick aims
 Mode mode = STABILISE;
-const float JOY_SPEED = 90.0f;               // deg/s at full stick
+float joySpeed = 90.0f;                      // deg/s at full stick; the dashboard can change it (10..240)
 const float JOY_SIGN_X = +1, JOY_SIGN_Y = +1;  // flip if an axis moves the wrong way
 const int JOY_DEADZONE = 250;                // ADC counts around the resting point
 const int JOY_RANGE = 1800;                  // ADC counts from rest to full stick
@@ -94,7 +94,7 @@ float joyAxis(int pin, int centre) {
 
 void joyMove(float &servo, const Axis &ax, float stick) {
   if (stick == 0) return;
-  servo = constrain(servo + ax.dir * stick * JOY_SPEED * JOY_MS / 1000, 90 + ax.trim - OUT_MAX, 90 + ax.trim + OUT_MAX);
+  servo = constrain(servo + ax.dir * stick * joySpeed * JOY_MS / 1000, 90 + ax.trim - OUT_MAX, 90 + ax.trim + OUT_MAX);
   servoWrite(ax.ch, servo);
 }
 
@@ -155,6 +155,8 @@ void onMessage(const char *topic, const uint8_t *payload, unsigned int len) {
     float reset, p, i, d;
     if (jsonNum(buf, "\"reset\"", reset)) {
       if (reset != 0) zeroGimbal();
+    } else if (jsonNum(buf, "\"speed\"", p)) {
+      joySpeed = constrain(p, 10.0f, 240.0f);   // not saved, like the gains
     } else if (jsonNum(buf, "\"kp\"", p) && jsonNum(buf, "\"ki\"", i) && jsonNum(buf, "\"kd\"", d)) {
       Kp = constrain(p, 0.0f, KP_MAX);   // not saved: a reboot restores the defaults above
       Ki = constrain(i, 0.0f, KI_MAX);
@@ -304,8 +306,8 @@ void loop() {
   static uint32_t lastPub = 0, seq = 0;   // seq lets the gateway/dashboard see dropped messages
   if (millis() - lastPub > PUBLISH_MS) {
     lastPub = millis();
-    char joy[24] = "";   // stick position in %, left out when there is no joystick
-    if (joyOk) snprintf(joy, sizeof joy, ",\"jx\":%d,\"jy\":%d", (int)(joyAxis(JOY_X_PIN, joyCentreX) * 100), (int)(joyAxis(JOY_Y_PIN, joyCentreY) * 100));
+    char joy[36] = "";   // stick position in % and speed, left out when there is no joystick
+    if (joyOk) snprintf(joy, sizeof joy, ",\"jx\":%d,\"jy\":%d,\"spd\":%d", (int)(joyAxis(JOY_X_PIN, joyCentreX) * 100), (int)(joyAxis(JOY_Y_PIN, joyCentreY) * 100), (int)joySpeed);
     char b[224];   // keep the message under ~190 bytes: the gateway and the MQTT library have small buffers
     snprintf(b, sizeof b, "{\"node\":\"" NODE_ID "\",\"seq\":%lu,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"sr\":%.1f,\"sp\":%.1f,\"sy\":%.1f,\"run\":%d,\"track\":%d,\"kp\":%.2f,\"ki\":%.3f,\"kd\":%.3f,\"imu\":%d%s}",
              (unsigned long)++seq, angles.roll, angles.pitch, angles.yaw, sr, sp, sy, (int)running, (int)mode, Kp, Ki, Kd, (int)imuOk, joy);

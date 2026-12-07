@@ -78,6 +78,19 @@ func TestPIDAndReset(t *testing.T) {
 	}
 }
 
+func TestJoySpeed(t *testing.T) {
+	var log []sent
+	pub := record(&log)
+	for body, want := range map[string]int{`{"speed":120}`: 204, `{"speed":5}`: 400, `{"speed":999}`: 400, `{}`: 400} {
+		post(func(w *httptest.ResponseRecorder) {
+			joySpeedHandler(pub)(w, httptest.NewRequest("POST", "/", strings.NewReader(body)))
+		}, want, t)
+	}
+	if !slices.Equal(log, []sent{{cmdTopic, false, `{"speed":120}`}}) {
+		t.Fatalf("published %v", log)
+	}
+}
+
 func TestTrackingModeReachesGimbalAndTracker(t *testing.T) {
 	var log []sent
 	pub := record(&log)

@@ -108,6 +108,7 @@ func main() {
 	mux.HandleFunc("POST /api/v1/control/stop", runHandler(publish, false))
 	mux.HandleFunc("POST /api/v1/control/start", runHandler(publish, true))
 	mux.HandleFunc("POST /api/v1/control/pid", pidHandler(publish))
+	mux.HandleFunc("POST /api/v1/control/joyspeed", joySpeedHandler(publish))
 
 	mux.HandleFunc("POST /api/v1/control/reset", resetHandler(publish))
 
