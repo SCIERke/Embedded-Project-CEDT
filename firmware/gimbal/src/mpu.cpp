@@ -61,6 +61,24 @@ bool mpuReadRaw(ImuRaw &r) {
 bool mpuRead(ImuData &d) {
   ImuRaw r;
   if (!mpuReadRaw(r)) return false;
+  // Gravity makes all-zero acceleration impossible: the chip lost power for a moment and came back asleep.
+  if (!r.ax && !r.ay && !r.az) {
+    Serial.println("MPU6050 asleep, waking it");
+    mpuBegin();
+    return false;
+  }
+  // A working sensor is never this quiet: identical numbers many times in a row mean it is stuck.
+  static ImuRaw prev;
+  static uint16_t same;
+  bool frozen = r.ax == prev.ax && r.ay == prev.ay && r.az == prev.az && r.gx == prev.gx && r.gy == prev.gy && r.gz == prev.gz;
+  prev = r;
+  same = frozen ? same + 1 : 0;
+  if (same >= 100) {
+    Serial.println("MPU6050 stuck, restarting it");
+    same = 0;
+    mpuBegin();
+    return false;
+  }
   d.ax = r.ax / accelLsbPerG  - axOff;
   d.ay = r.ay / accelLsbPerG  - ayOff;
   d.az = r.az / accelLsbPerG  - azOff;
@@ -76,12 +94,19 @@ void mpuCalibrate(uint16_t samples) {
   axOff = ayOff = azOff = gxOff = gyOff = gzOff = 0;
   double sax = 0, say = 0, saz = 0, sgx = 0, sgy = 0, sgz = 0;
   ImuData d;
-  for (uint16_t i = 0; i < samples; i++) {
-    mpuRead(d);
+  uint16_t good = 0;
+  for (uint32_t i = 0; good < samples && i < samples * 4u; i++) {
+    delay(2);
+    if (!mpuRead(d)) continue;   // a failed read would repeat old numbers and skew the offsets
     sax += d.ax; say += d.ay; saz += d.az;
     sgx += d.gx; sgy += d.gy; sgz += d.gz;
-    delay(2);
+    good++;
   }
+  if (good < samples / 2) {
+    Serial.println("Calibration failed: too few IMU reads, using no offsets");
+    return;
+  }
+  samples = good;
   axOff = sax / samples;
   ayOff = say / samples;
   azOff = saz / samples - 1.0f;   // Z should read +1 g

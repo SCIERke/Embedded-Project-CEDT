@@ -31,6 +31,9 @@ type Config struct {
 	TargetTopic string `env:"SERVER_TARGET_TOPIC" envDefault:"gimbal/target"` // the gimbal's cmd topic
 	CameraURL   string `env:"SERVER_CAMERA_URL"`                              // e.g. http://<esp32-cam-ip>:81 (serves /capture)
 
+	TelegramToken string `env:"TELEGRAM_BOT_TOKEN"` // for the photo sent on a clap
+	TelegramChat  string `env:"TELEGRAM_CHAT_ID"`
+
 	JWTSecret  string        `env:"SERVER_JWT_SECRET"`
 	AccessTTL  time.Duration `env:"SERVER_ACCESS_TTL" envDefault:"15m"`
 	RefreshTTL time.Duration `env:"SERVER_REFRESH_TTL" envDefault:"168h"`

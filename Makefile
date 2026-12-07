@@ -52,7 +52,7 @@ BOARD ?= esp32:esp32:esp32
 # 921600 (the esp32 default) fails on many USB-serial boards/cables
 UPLOAD_SPEED ?= 115200
 libs: ## one-time: install Arduino libraries the firmware needs
-	arduino-cli lib install "Adafruit PWM Servo Driver Library" PubSubClient
+	arduino-cli lib install "Adafruit PWM Servo Driver Library" PubSubClient "DHT sensor library"
 
 gimbal: firmware-secrets
 	arduino-cli compile --library firmware/common -b $(BOARD) firmware/gimbal

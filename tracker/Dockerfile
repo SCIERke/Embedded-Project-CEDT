@@ -7,6 +7,6 @@ COPY pyproject.toml .
 # CPU-only torch: the default Linux wheel drags in ~2 GB of CUDA libs
 RUN uv pip install --system --no-cache --torch-backend=cpu -r pyproject.toml
 RUN python -c "from ultralytics import YOLO; YOLO('yolo11n.pt')"
-COPY main.py config.py lock.py mqtt_link.py ./
+COPY main.py config.py lock.py mqtt_link.py bytetrack.yaml ./
 ENV SHOW=0
 CMD ["python", "main.py"]

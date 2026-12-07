@@ -22,17 +22,21 @@ type monitor struct {
 	notify         func(string) // must not block
 	lastSeen       map[string]time.Time
 	offline        map[string]bool
+	imuFault       map[string]bool
 	following      bool
 	lastTrackAlert time.Time
 }
 
 func newMonitor(notify func(string)) *monitor {
-	return &monitor{notify: notify, lastSeen: map[string]time.Time{}, offline: map[string]bool{}}
+	return &monitor{notify: notify, lastSeen: map[string]time.Time{}, offline: map[string]bool{}, imuFault: map[string]bool{}}
 }
 
 // seen records a telemetry message.
 func (m *monitor) seen(payload []byte, now time.Time) {
-	var p struct{ Node string }
+	var p struct {
+		Node string
+		IMU  *int // 0 = the node reports its IMU is not answering
+	}
 	if json.Unmarshal(payload, &p) != nil || p.Node == "" {
 		return
 	}
@@ -43,6 +47,14 @@ func (m *monitor) seen(payload []byte, now time.Time) {
 		m.notify("Node " + p.Node + " is back online")
 	}
 	m.lastSeen[p.Node] = now
+	if p.IMU != nil && (*p.IMU == 0) != m.imuFault[p.Node] {
+		m.imuFault[p.Node] = *p.IMU == 0
+		if *p.IMU == 0 {
+			m.notify("Node " + p.Node + ": IMU fault, check the MPU6050 wires")
+		} else {
+			m.notify("Node " + p.Node + ": IMU back to normal")
+		}
+	}
 }
 
 // check reports nodes that went quiet, once each.

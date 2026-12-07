@@ -3,6 +3,7 @@ import { AttitudeIndicator } from './components/AttitudeIndicator';
 import { CameraView } from './components/CameraView';
 import { TelemetryCharts } from './components/TelemetryCharts';
 import { ControlPanel } from './components/ControlPanel';
+import { SoundCard } from './components/SoundCard';
 import { useTelemetryStream } from './hooks/useTelemetryStream';
 import { sendTarget } from './services/controlApi';
 import { STALE_AFTER_MS, type NodeState } from './types/telemetry';
@@ -146,6 +147,15 @@ export function App() {
         )}
       </section>
 
+      {activeNode && !activeStale && (activeNode.imu === 0 || activeNode.run === 0) && (
+        <div role="alert" className="mb-5 flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-950/70 border border-amber-700 text-amber-200 text-xs font-mono">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          {activeNode.imu === 0
+            ? 'IMU FAULT: the MPU6050 is not answering. Check its wires. Track Person still works.'
+            : 'Gimbal is stopped. Press Start when it is safe.'}
+        </div>
+      )}
+
       {/* Control Error Banner */}
       {controlError && (
         <div
@@ -181,7 +191,9 @@ export function App() {
             isStale={activeStale}
             hasData={Boolean(activeNode)}
           />
-          <ControlPanel track={activeNode?.track} />
+          <SoundCard />
+          <ControlPanel track={activeNode?.track} run={activeNode?.run}
+            gimbalGains={activeStale ? undefined : (activeNode ?? undefined)} />
         </div>
 
         {/* Center & Right Column: Camera View + History Chart */}

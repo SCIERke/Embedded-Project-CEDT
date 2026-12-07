@@ -24,4 +24,9 @@ lock.handle(b'{"mode": "off"}', ids, boxes, 100, 100)
 assert lock.update(ids, boxes) is None
 lock.handle(b'{"mode": "auto"}', ids, boxes, 100, 100)
 assert lock.update(ids, boxes) == 0
+lock = Lock()
+assert lock.update([1], [(50, 50, 40, 80)]) == 0
+assert lock.update([7, 8], [(300, 50, 60, 120), (60, 55, 40, 80)]) == 1  # new id where they were: same person
+assert lock.target == 8
+assert lock.update([7], [(300, 50, 60, 120)]) is None  # gone: wait, don't jump to someone far away
 print("lock OK")

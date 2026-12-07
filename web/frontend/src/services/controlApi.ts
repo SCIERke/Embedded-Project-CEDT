@@ -27,3 +27,25 @@ export async function setTracking(mode: 'auto' | 'off'): Promise<void> {
     throw new Error(msg);
   }
 }
+
+export async function setPid(gains: { kp: number; ki: number; kd: number }): Promise<void> {
+  const res = await fetch('/api/v1/control/pid', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(gains),
+  });
+
+  if (!res.ok) {
+    const msg = (await res.text()).trim() || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+}
+
+/** Zero the angles, stop (hold position) or start the gimbal. */
+export async function sendCommand(name: 'reset' | 'stop' | 'start'): Promise<void> {
+  const res = await fetch(`/api/v1/control/${name}`, { method: 'POST' });
+  if (!res.ok) {
+    const msg = (await res.text()).trim() || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+}
